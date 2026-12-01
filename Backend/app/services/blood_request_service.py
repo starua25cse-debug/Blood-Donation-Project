@@ -1,0 +1,537 @@
+from datetime import date
+from fastapi import HTTPException, status
+from sqlalchemy import and_, asc, desc, func, or_
+from sqlalchemy.orm import Session
+
+from app.models.donation_record import DonationRecord
+from app.models.donor_profile import DonorProfile
+from app.models.receiver_profile import (
+    BloodRequestPledge,
+    ReceiverBloodRequest,
+    ReceiverProfile,
+)
+from app.models.user import User
+from app.schemas.blood_request import (
+    BloodRequestCreate,
+    BloodRequestPledgeCreate,
+    BloodRequestUpdate,
+)
+from app.services.blood_compatibility import BloodCompatibilityService
+from app.services.db_sync_service import DatabaseSyncService
+from app.services.donation_record_service import DonationRecordService
+
+NULLABLE_REQUEST_FIELDS = {
+    "condition_details",
+    "ward_or_cabin",
+    "permanent_address",
+    "notes",
+}
+
+
+class BloodRequestService:
+    @staticmethod
+    def ensure_receiver_profile(receiver_db: Session, user: User) -> ReceiverProfile:
+        profile = (
+            receiver_db.query(ReceiverProfile)
+            .filter(ReceiverProfile.user_id == user.id)
+            .first()
+        )
+        full_name = f"{user.first_name} {user.last_name}".strip()
+        if not profile:
+            profile = ReceiverProfile(
+                user_id=user.id,
+                full_name=full_name or user.username,
+                username=user.username,
+                phone=user.phone or "N/A",
+                blood_group=(user.blood_group or "O+").upper(),
+                present_address=user.present_address or "N/A",
+                permanent_address=user.permanent_address or "N/A",
+            )
+            receiver_db.add(profile)
+            receiver_db.commit()
+            receiver_db.refresh(profile)
+        return profile
+
+    @staticmethod
+    def pledge_to_request(
+        receiver_db: Session,
+        donor_db: Session,
+        request_id: int,
+        current_user: User,
+        payload: BloodRequestPledgeCreate,
+    ) -> tuple[BloodRequestPledge, ReceiverBloodRequest]:
+        req_obj = (
+            receiver_db.query(ReceiverBloodRequest)
+            .filter(ReceiverBloodRequest.id == request_id)
+            .first()
+        )
+        if not req_obj:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Blood request not found.",
+            )
+        if req_obj.status != "open" or req_obj.needed_date < date.today():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This blood request is no longer open.",
+            )
+        if req_obj.requester_id == current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="You cannot pledge to your own blood request.",
+            )
+
+        donor_profile = (
+            donor_db.query(DonorProfile)
+            .filter(
+                DonorProfile.user_id == current_user.id,
+                DonorProfile.is_verified.is_(True),
+            )
+            .first()
+        )
+        if not donor_profile:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only verified donors can respond to blood requests.",
+            )
+        if not donor_profile.is_available:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Your donor status is currently set to unavailable.",
+            )
+
+        eligibility = DonationRecordService.get_next_donation_info(
+            donor_profile.last_donation_date
+        )
+        if not eligibility["can_donate_now"]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"You are in cooldown period. Eligible in {eligibility['days_remaining']} day(s).",
+            )
+
+        compatible_groups = BloodCompatibilityService.get_compatible_donor_groups(
+            req_obj.blood_group
+        )
+        if donor_profile.blood_group not in compatible_groups:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Your blood group ({donor_profile.blood_group}) is not compatible with {req_obj.blood_group}.",
+            )
+
+        existing_pledge = (
+            receiver_db.query(BloodRequestPledge)
+            .filter(
+                BloodRequestPledge.request_id == request_id,
+                BloodRequestPledge.donor_user_id == current_user.id,
+                BloodRequestPledge.status.in_(["pledged", "completed"]),
+            )
+            .first()
+        )
+        if existing_pledge:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="You have already pledged or completed a donation for this request.",
+            )
+
+        active_units = (
+            receiver_db.query(
+                func.coalesce(func.sum(BloodRequestPledge.units_pledged), 0)
+            )
+            .filter(
+                BloodRequestPledge.request_id == req_obj.id,
+                BloodRequestPledge.status.in_(["pledged", "completed"]),
+            )
+            .scalar()
+            or 0
+        )
+        remaining_units = req_obj.units_needed - active_units
+        if remaining_units <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="All required blood units for this request have already been pledged.",
+            )
+        if payload.units_pledged > remaining_units:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Only {remaining_units} unit(s) remaining for this request.",
+            )
+
+        pledge = BloodRequestPledge(
+            request_id=req_obj.id,
+            donor_user_id=current_user.id,
+            donor_name=donor_profile.full_name,
+            donor_phone=donor_profile.mobile_number or current_user.phone,
+            donor_blood_group=donor_profile.blood_group,
+            units_pledged=payload.units_pledged,
+            message=payload.message.strip() if payload.message else None,
+            status="pledged",
+        )
+        receiver_db.add(pledge)
+        receiver_db.commit()
+        receiver_db.refresh(pledge)
+        return pledge, req_obj
+
+    @staticmethod
+    def list_pledges_for_request(
+        receiver_db: Session,
+        request_id: int,
+        current_user: User,
+    ) -> list[BloodRequestPledge]:
+        req_obj = (
+            receiver_db.query(ReceiverBloodRequest)
+            .filter(ReceiverBloodRequest.id == request_id)
+            .first()
+        )
+        if not req_obj:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Blood request not found.",
+            )
+        if req_obj.requester_id != current_user.id and current_user.role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the request creator or admin can view donor pledges.",
+            )
+        return (
+            receiver_db.query(BloodRequestPledge)
+            .filter(BloodRequestPledge.request_id == request_id)
+            .order_by(BloodRequestPledge.created_at.desc())
+            .all()
+        )
+
+    @staticmethod
+    def update_pledge_status(
+        receiver_db: Session,
+        pledge_id: int,
+        new_status: str,
+        current_user: User,
+        db: Session | None = None,
+        donor_db: Session | None = None,
+    ) -> BloodRequestPledge:
+        pledge = (
+            receiver_db.query(BloodRequestPledge)
+            .filter(BloodRequestPledge.id == pledge_id)
+            .first()
+        )
+        if not pledge:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Pledge not found.",
+            )
+
+        if pledge.status != "pledged":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot change status of a pledge that is already {pledge.status}.",
+            )
+
+        req_obj = (
+            receiver_db.query(ReceiverBloodRequest)
+            .filter(ReceiverBloodRequest.id == pledge.request_id)
+            .first()
+        )
+        if not req_obj:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Blood request not found.",
+            )
+
+        is_donor = pledge.donor_user_id == current_user.id
+        is_requester_or_admin = (
+            req_obj.requester_id == current_user.id or current_user.role == "admin"
+        )
+
+        if new_status == "cancelled" and not (is_donor or is_requester_or_admin):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to cancel this pledge.",
+            )
+        if new_status == "completed" and not is_requester_or_admin:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the requester or admin can mark a pledge as completed.",
+            )
+
+        pledge.status = new_status
+        receiver_db.add(pledge)
+        receiver_db.flush()
+
+        if new_status == "completed":
+            if req_obj.status == "open":
+                completed_units = (
+                    receiver_db.query(
+                        func.coalesce(func.sum(BloodRequestPledge.units_pledged), 0)
+                    )
+                    .filter(
+                        BloodRequestPledge.request_id == req_obj.id,
+                        BloodRequestPledge.status == "completed",
+                    )
+                    .scalar()
+                    or 0
+                )
+                if completed_units >= req_obj.units_needed:
+                    req_obj.status = "fulfilled"
+                    receiver_db.add(req_obj)
+
+            if db is not None:
+                today = date.today()
+                record = DonationRecord(
+                    donor_id=pledge.donor_user_id,
+                    request_id=req_obj.id,
+                    donation_date=today,
+                    location=req_obj.hospital_name,
+                    units_donated=pledge.units_pledged,
+                    notes=f"Completed pledge #{pledge.id} for {req_obj.patient_name}",
+                    verified_by_admin=True,
+                )
+                db.add(record)
+
+                donor_user = (
+                    db.query(User).filter(User.id == pledge.donor_user_id).first()
+                )
+                if donor_user:
+                    if (
+                        donor_user.last_donation_date is None
+                        or today >= donor_user.last_donation_date
+                    ):
+                        donor_user.last_donation_date = today
+                        donor_user.is_available = False
+                        db.add(donor_user)
+                    db.commit()
+                    if donor_db is not None:
+                        DatabaseSyncService.sync_donation_update(
+                            donor_db=donor_db,
+                            user=donor_user,
+                            donation_date=today,
+                        )
+                else:
+                    db.commit()
+
+        receiver_db.commit()
+        receiver_db.refresh(pledge)
+        return pledge
+
+    @staticmethod
+    def mark_expired_requests(receiver_db: Session) -> int:
+        today = date.today()
+        updated = (
+            receiver_db.query(ReceiverBloodRequest)
+            .filter(
+                ReceiverBloodRequest.status == "open",
+                ReceiverBloodRequest.needed_date < today,
+            )
+            .update({ReceiverBloodRequest.status: "expired"}, synchronize_session=False)
+        )
+        receiver_db.commit()
+        return updated
+
+    @staticmethod
+    def create_request(
+        receiver_db: Session,
+        current_user: User,
+        payload: BloodRequestCreate,
+    ) -> ReceiverBloodRequest:
+        profile = BloodRequestService.ensure_receiver_profile(receiver_db, current_user)
+
+        hospital_addr = payload.hospital_address.strip()
+        present_addr = (
+            payload.present_address.strip()
+            if payload.present_address and payload.present_address.strip()
+            else hospital_addr
+        )
+        permanent_addr = (
+            payload.permanent_address.strip()
+            if payload.permanent_address and payload.permanent_address.strip()
+            else profile.permanent_address
+        )
+
+        req_obj = ReceiverBloodRequest(
+            receiver_profile_id=profile.id,
+            requester_id=current_user.id,
+            patient_name=payload.patient_name.strip(),
+            patient_age=payload.patient_age,
+            blood_group=payload.blood_group.strip().upper(),
+            medical_condition=payload.medical_condition,
+            condition_details=(
+                payload.condition_details.strip() if payload.condition_details else None
+            ),
+            units_needed=payload.units_needed,
+            urgency=payload.urgency,
+            needed_date=payload.needed_date,
+            hospital_name=payload.hospital_name.strip(),
+            hospital_address=hospital_addr,
+            ward_or_cabin=(
+                payload.ward_or_cabin.strip() if payload.ward_or_cabin else None
+            ),
+            contact_person=payload.contact_person.strip(),
+            contact_phone=payload.contact_phone.strip(),
+            present_address=present_addr,
+            permanent_address=permanent_addr,
+            notes=payload.notes.strip() if payload.notes else None,
+            status="open",
+        )
+        receiver_db.add(req_obj)
+        receiver_db.commit()
+        receiver_db.refresh(req_obj)
+        return req_obj
+
+    @staticmethod
+    def list_requests(
+        receiver_db: Session,
+        search: str | None = None,
+        blood_group: str | None = None,
+        medical_condition: str | None = None,
+        urgency: str | None = None,
+        status_filter: str | None = "open",
+        date_from: date | None = None,
+        date_to: date | None = None,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+        limit: int = 20,
+        offset: int = 0,
+    ) -> list[ReceiverBloodRequest]:
+        today = date.today()
+        query = receiver_db.query(ReceiverBloodRequest)
+
+        if search and search.strip():
+            term = search.strip()
+            pattern = f"%{term}%"
+            search_conditions = [
+                ReceiverBloodRequest.patient_name.ilike(pattern),
+                ReceiverBloodRequest.hospital_name.ilike(pattern),
+                ReceiverBloodRequest.contact_person.ilike(pattern),
+            ]
+            if term.isdigit() and 1 <= int(term) <= 9223372036854775807:
+                search_conditions.append(ReceiverBloodRequest.id == int(term))
+            query = query.filter(or_(*search_conditions))
+
+        if status_filter:
+            normalized_status = status_filter.strip().lower()
+            if normalized_status == "open":
+                query = query.filter(
+                    ReceiverBloodRequest.status == "open",
+                    ReceiverBloodRequest.needed_date >= today,
+                )
+            elif normalized_status == "expired":
+                query = query.filter(
+                    or_(
+                        ReceiverBloodRequest.status == "expired",
+                        and_(
+                            ReceiverBloodRequest.status == "open",
+                            ReceiverBloodRequest.needed_date < today,
+                        ),
+                    )
+                )
+            elif normalized_status != "all":
+                query = query.filter(ReceiverBloodRequest.status == normalized_status)
+
+        if blood_group:
+            query = query.filter(
+                ReceiverBloodRequest.blood_group == blood_group.strip().upper()
+            )
+        if medical_condition:
+            query = query.filter(
+                ReceiverBloodRequest.medical_condition
+                == medical_condition.strip().lower()
+            )
+        if urgency:
+            query = query.filter(
+                ReceiverBloodRequest.urgency == urgency.strip().lower()
+            )
+        if date_from is not None:
+            query = query.filter(ReceiverBloodRequest.needed_date >= date_from)
+        if date_to is not None:
+            query = query.filter(ReceiverBloodRequest.needed_date <= date_to)
+
+        sort_columns = {
+            "created_at": ReceiverBloodRequest.created_at,
+            "patient_name": func.lower(ReceiverBloodRequest.patient_name),
+            "needed_date": ReceiverBloodRequest.needed_date,
+            "urgency": ReceiverBloodRequest.urgency,
+            "units_needed": ReceiverBloodRequest.units_needed,
+        }
+        sort_col = sort_columns.get(
+            sort_by.strip().lower(), ReceiverBloodRequest.created_at
+        )
+        direction_fn = asc if sort_order.strip().lower() == "asc" else desc
+
+        return (
+            query.order_by(direction_fn(sort_col), ReceiverBloodRequest.id.desc())
+            .offset(offset)
+            .limit(limit)
+            .all()
+        )
+
+    @staticmethod
+    def update_request(
+        receiver_db: Session,
+        request_id: int,
+        current_user: User,
+        payload: BloodRequestUpdate,
+    ) -> ReceiverBloodRequest:
+        req_obj = (
+            receiver_db.query(ReceiverBloodRequest)
+            .filter(ReceiverBloodRequest.id == request_id)
+            .first()
+        )
+        if not req_obj:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Blood request not found.",
+            )
+        if req_obj.requester_id != current_user.id and current_user.role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to update this blood request.",
+            )
+
+        updates = payload.model_dump(exclude_unset=True)
+        effective_needed_date = updates.get("needed_date", req_obj.needed_date)
+        if updates.get("status") == "open" and effective_needed_date < date.today():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot set status to open when needed_date is in the past.",
+            )
+
+        for field, value in updates.items():
+            if value is None and field not in NULLABLE_REQUEST_FIELDS:
+                continue
+            if isinstance(value, str):
+                value = value.strip()
+            if field == "blood_group" and isinstance(value, str):
+                value = value.upper()
+            setattr(req_obj, field, value)
+
+        receiver_db.add(req_obj)
+        receiver_db.commit()
+        receiver_db.refresh(req_obj)
+        return req_obj
+
+    @staticmethod
+    def delete_request(
+        receiver_db: Session,
+        request_id: int,
+        current_user: User,
+    ) -> dict:
+        req_obj = (
+            receiver_db.query(ReceiverBloodRequest)
+            .filter(ReceiverBloodRequest.id == request_id)
+            .first()
+        )
+        if not req_obj:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Blood request not found.",
+            )
+        if req_obj.requester_id != current_user.id and current_user.role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to delete this blood request.",
+            )
+
+        receiver_db.delete(req_obj)
+        receiver_db.commit()
+        return {
+            "message": "Blood request deleted successfully.",
+            "deleted_request_id": request_id,
+        }
