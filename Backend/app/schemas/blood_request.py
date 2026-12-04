@@ -1,6 +1,8 @@
-from datetime import date, datetime
+from datetime import date
 from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.core.time_utils import UtcDatetime, dhaka_today
 
 BloodGroupType = Literal["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
 RequestStatusType = Literal["open", "fulfilled", "cancelled", "expired"]
@@ -34,6 +36,33 @@ class BloodRequestCreate(BaseModel):
     permanent_address: Optional[str] = Field(None, max_length=255)
     notes: Optional[str] = Field(None, max_length=1000)
 
+    @field_validator(
+        "patient_name",
+        "hospital_name",
+        "hospital_address",
+        "contact_person",
+        "contact_phone",
+        mode="before",
+    )
+    @classmethod
+    def strip_required_text(cls, v: object) -> object:
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator(
+        "condition_details",
+        "ward_or_cabin",
+        "present_address",
+        "permanent_address",
+        "notes",
+        mode="before",
+    )
+    @classmethod
+    def strip_optional_nullable_text(cls, v: object) -> object:
+        if isinstance(v, str):
+            cleaned = v.strip()
+            return cleaned or None
+        return v
+
     @field_validator("blood_group", mode="before")
     @classmethod
     def normalize_blood_group(cls, v: str) -> str:
@@ -42,7 +71,7 @@ class BloodRequestCreate(BaseModel):
     @field_validator("needed_date")
     @classmethod
     def validate_needed_date(cls, v: date) -> date:
-        if v < date.today():
+        if v < dhaka_today():
             raise ValueError("needed_date cannot be in the past")
         return v
 
@@ -66,17 +95,32 @@ class BloodRequestUpdate(BaseModel):
     notes: Optional[str] = Field(None, max_length=1000)
     status: Optional[RequestStatusType] = None
 
+    @field_validator(
+        "patient_name",
+        "hospital_name",
+        "hospital_address",
+        "contact_person",
+        "contact_phone",
+        "present_address",
+        "permanent_address",
+        mode="before",
+    )
+    @classmethod
+    def strip_text_fields(cls, v: object) -> object:
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("condition_details", "ward_or_cabin", "notes", mode="before")
+    @classmethod
+    def strip_optional_nullable_text(cls, v: object) -> object:
+        if isinstance(v, str):
+            cleaned = v.strip()
+            return cleaned or None
+        return v
+
     @field_validator("blood_group", mode="before")
     @classmethod
     def normalize_blood_group(cls, v: Optional[str]) -> Optional[str]:
         return v.strip().upper() if isinstance(v, str) else v
-
-    @field_validator("needed_date")
-    @classmethod
-    def validate_needed_date(cls, v: Optional[date]) -> Optional[date]:
-        if v is not None and v < date.today():
-            raise ValueError("needed_date cannot be in the past")
-        return v
 
 
 class BloodRequestResponse(BaseModel):
@@ -96,12 +140,12 @@ class BloodRequestResponse(BaseModel):
     hospital_address: str
     ward_or_cabin: Optional[str] = None
     contact_person: str
-    contact_phone: str
+    contact_phone: Optional[str] = None
     present_address: str
     permanent_address: Optional[str] = None
     notes: Optional[str] = None
     status: str
-    created_at: datetime
+    created_at: UtcDatetime
 
 
 PledgeStatusType = Literal["pledged", "completed", "cancelled"]
@@ -110,6 +154,14 @@ PledgeStatusType = Literal["pledged", "completed", "cancelled"]
 class BloodRequestPledgeCreate(BaseModel):
     units_pledged: int = Field(1, ge=1, le=5)
     message: Optional[str] = Field(None, max_length=500)
+
+    @field_validator("message", mode="before")
+    @classmethod
+    def strip_message(cls, v: object) -> object:
+        if isinstance(v, str):
+            cleaned = v.strip()
+            return cleaned or None
+        return v
 
 
 class BloodRequestPledgeStatusUpdate(BaseModel):
@@ -126,6 +178,6 @@ class BloodRequestPledgeResponse(BaseModel):
     units_pledged: int
     message: Optional[str]
     status: str
-    created_at: datetime
+    created_at: UtcDatetime
 
     model_config = ConfigDict(from_attributes=True)

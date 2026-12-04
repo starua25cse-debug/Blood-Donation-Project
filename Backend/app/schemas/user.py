@@ -28,6 +28,18 @@ class UserRegister(BaseModel):
     present_address: str = Field(..., min_length=1, max_length=255)
     permanent_address: str = Field(..., min_length=1, max_length=255)
 
+    @field_validator(
+        "first_name",
+        "last_name",
+        "phone",
+        "present_address",
+        "permanent_address",
+        mode="before",
+    )
+    @classmethod
+    def strip_text_fields(cls, v: object) -> object:
+        return v.strip() if isinstance(v, str) else v
+
     @field_validator("username")
     @classmethod
     def validate_username(cls, v: str) -> str:
@@ -55,6 +67,18 @@ class UserProfileUpdate(BaseModel):
     present_address: Optional[str] = Field(None, min_length=1, max_length=255)
     permanent_address: Optional[str] = Field(None, min_length=1, max_length=255)
     is_available: Optional[bool] = None
+
+    @field_validator(
+        "first_name",
+        "last_name",
+        "phone",
+        "present_address",
+        "permanent_address",
+        mode="before",
+    )
+    @classmethod
+    def strip_optional_text_fields(cls, v: object) -> object:
+        return v.strip() if isinstance(v, str) else v
 
     @field_validator("username")
     @classmethod

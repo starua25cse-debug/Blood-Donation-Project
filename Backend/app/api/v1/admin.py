@@ -1,20 +1,33 @@
-from typing import List, Optional
-from fastapi import APIRouter, Depends, Header, Query, status
+from datetime import date
+import html
+from typing import List, Literal, Optional
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Path, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.v1.deps import require_admin
-from app.core.admin_database import get_admin_db
+from app.api.v1.deps import normalize_blood_group_query, require_admin
 from app.core.database import get_db
 from app.core.donor_database import get_donor_db
 from app.core.receiver_database import get_receiver_db
 from app.models.donor_profile import DonorApplication
 from app.models.user import User
-from app.schemas.admin import AdminRecordResponse, PromoteUserResponse
+from app.schemas.admin import (
+    AdminBloodRequestListResponse,
+    AdminDonationRecordListResponse,
+    AdminDonorListResponse,
+    AdminRecordResponse,
+    AdminUserListResponse,
+    AuditLogListResponse,
+    ExpireRequestsResponse,
+    PromoteUserResponse,
+)
 from app.schemas.donation_record import DonationRecordResponse
 from app.schemas.donor import DonorApplicationAdminResponse, DonorApplicationReview
+from app.schemas.user import UserAdminUpdate, UserResponse
 from app.services.admin_service import AdminService
 from app.services.audit_service import AuditService
+from app.services.blood_request_service import BloodRequestService
 from app.services.donor_service import DonorService
+from app.services.notification_service import NotificationService
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -25,14 +38,12 @@ router = APIRouter(prefix="/admin", tags=["Admin"])
     status_code=status.HTTP_200_OK,
 )
 def bootstrap_first_admin(
-    user_id: int,
+    user_id: int = Path(..., ge=1, le=9223372036854775807),
     x_bootstrap_secret: str = Header(..., alias="X-Bootstrap-Secret"),
     db: Session = Depends(get_db),
-    admin_db: Session = Depends(get_admin_db),
 ):
     return AdminService.bootstrap_first_admin(
         db=db,
-        admin_db=admin_db,
         target_user_id=user_id,
         bootstrap_secret=x_bootstrap_secret,
     )
@@ -44,27 +55,188 @@ def bootstrap_first_admin(
     status_code=status.HTTP_200_OK,
 )
 def promote_user(
-    user_id: int,
+    user_id: int = Path(..., ge=1, le=9223372036854775807),
     db: Session = Depends(get_db),
-    admin_db: Session = Depends(get_admin_db),
     current_admin: User = Depends(require_admin),
 ):
-    return AdminService.promote_user_to_admin(
+    result = AdminService.promote_user_to_admin(
         db=db,
-        admin_db=admin_db,
         target_user_id=user_id,
         current_admin=current_admin,
     )
+    AuditService.log_action(
+        db=db,
+        action="USER_PROMOTED_TO_ADMIN",
+        target_type="user",
+        target_id=user_id,
+        details=f"username={result['username']}",
+        actor=current_admin,
+    )
+    return result
 
 
 @router.get(
     "/admins", response_model=List[AdminRecordResponse], status_code=status.HTTP_200_OK
 )
 def get_all_admins(
-    admin_db: Session = Depends(get_admin_db),
+    db: Session = Depends(get_db),
+    _current_admin: User = Depends(require_admin),
+):
+    return AdminService.list_admins(db=db)
+
+
+@router.get(
+    "/users",
+    response_model=AdminUserListResponse,
+    status_code=status.HTTP_200_OK,
+)
+def list_all_users(
+    search: Optional[str] = Query(
+        None, description="Search by name, username, email, phone, blood group, or ID"
+    ),
+    role: Optional[str] = Query(None, description="user | admin"),
+    is_active: Optional[bool] = Query(None),
+    is_verified: Optional[bool] = Query(None),
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=1_000_000),
+    db: Session = Depends(get_db),
+    _current_admin: User = Depends(require_admin),
+):
+    return AdminService.list_users(
+        db=db,
+        search=search,
+        role=role,
+        is_active=is_active,
+        is_verified=is_verified,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.patch(
+    "/users/{user_id}",
+    response_model=UserResponse,
+    status_code=status.HTTP_200_OK,
+)
+def admin_update_user(
+    payload: UserAdminUpdate,
+    user_id: int = Path(..., ge=1, le=9223372036854775807),
+    db: Session = Depends(get_db),
+    donor_db: Session = Depends(get_donor_db),
+    receiver_db: Session = Depends(get_receiver_db),
     current_admin: User = Depends(require_admin),
 ):
-    return AdminService.list_admins(admin_db=admin_db)
+    updated_user = AdminService.update_user_by_admin(
+        db=db,
+        target_user_id=user_id,
+        payload=payload,
+        current_admin=current_admin,
+        donor_db=donor_db,
+        receiver_db=receiver_db,
+    )
+    AuditService.log_action(
+        db=db,
+        action="ADMIN_USER_UPDATED",
+        target_type="user",
+        target_id=user_id,
+        details=f"updates={payload.model_dump(exclude_unset=True)}",
+        actor=current_admin,
+    )
+    return updated_user
+
+
+@router.get(
+    "/donors",
+    response_model=AdminDonorListResponse,
+    status_code=status.HTTP_200_OK,
+)
+def list_verified_donors_for_admin(
+    search: Optional[str] = Query(
+        None,
+        description="Search by name, username, phone, NID, institution, address, or ID",
+    ),
+    blood_group: Optional[str] = Query(None),
+    is_available: Optional[bool] = Query(None),
+    only_eligible_now: bool = Query(False),
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=1_000_000),
+    donor_db: Session = Depends(get_donor_db),
+    _current_admin: User = Depends(require_admin),
+):
+    return AdminService.list_verified_donors(
+        donor_db=donor_db,
+        search=search,
+        blood_group=normalize_blood_group_query(blood_group),
+        is_available=is_available,
+        only_eligible_now=only_eligible_now,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/blood-requests",
+    response_model=AdminBloodRequestListResponse,
+    status_code=status.HTTP_200_OK,
+)
+def list_blood_requests_for_admin(
+    search: Optional[str] = Query(None),
+    blood_group: Optional[str] = Query(None),
+    medical_condition: Optional[str] = Query(None),
+    urgency: Optional[str] = Query(None),
+    status_filter: Optional[str] = Query(
+        "all", description="all | open | fulfilled | cancelled | expired"
+    ),
+    date_from: Optional[date] = Query(None),
+    date_to: Optional[date] = Query(None),
+    sort_by: Literal[
+        "created_at", "patient_name", "needed_date", "urgency", "units_needed"
+    ] = Query("created_at"),
+    sort_order: Literal["asc", "desc"] = Query("desc"),
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=1_000_000),
+    receiver_db: Session = Depends(get_receiver_db),
+    _current_admin: User = Depends(require_admin),
+):
+    return BloodRequestService.list_requests_paginated(
+        receiver_db=receiver_db,
+        search=search,
+        blood_group=normalize_blood_group_query(blood_group),
+        medical_condition=medical_condition,
+        urgency=urgency,
+        status_filter=status_filter,
+        date_from=date_from,
+        date_to=date_to,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post(
+    "/maintenance/expire-requests",
+    response_model=ExpireRequestsResponse,
+    status_code=status.HTTP_200_OK,
+)
+def expire_outdated_blood_requests(
+    db: Session = Depends(get_db),
+    receiver_db: Session = Depends(get_receiver_db),
+    current_admin: User = Depends(require_admin),
+):
+    expired_count = BloodRequestService.mark_expired_requests(receiver_db)
+    AuditService.log_action(
+        db=db,
+        action="EXPIRE_OUTDATED_BLOOD_REQUESTS",
+        target_type="blood_request",
+        target_id=None,
+        details=f"expired_count={expired_count}",
+        actor=current_admin,
+    )
+    return {
+        "expired_count": expired_count,
+        "message": f"Marked {expired_count} past-due blood request(s) as expired.",
+    }
 
 
 @router.get("/donor-applications", response_model=List[DonorApplicationAdminResponse])
@@ -86,8 +258,9 @@ def list_donor_applications(
     response_model=DonorApplicationAdminResponse,
 )
 def review_donor_application(
-    application_id: int,
     payload: DonorApplicationReview,
+    background_tasks: BackgroundTasks,
+    application_id: int = Path(..., ge=1, le=9223372036854775807),
     admin_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
     donor_db: Session = Depends(get_donor_db),
@@ -103,6 +276,57 @@ def review_donor_application(
         details=f"user_id={updated_app.user_id}, note={payload.admin_note}",
         actor=admin_user,
     )
+
+    applicant = db.query(User).filter(User.id == updated_app.user_id).first()
+    if applicant and applicant.email:
+        safe_name = html.escape(updated_app.full_name)
+        safe_note = html.escape(updated_app.admin_note or "")
+        if payload.decision == "approved":
+            subject = "Donor Application Approved — LifeDrop Blood Donation"
+            plain_body = (
+                f"Hello {updated_app.full_name},\n\n"
+                f"Congratulations! Your donor application ({updated_app.blood_group}) has been approved by an administrator.\n"
+                f"You are now listed as a verified donor and can respond to urgent blood requests.\n"
+                + (
+                    f"\nAdmin Note: {updated_app.admin_note}\n"
+                    if updated_app.admin_note
+                    else ""
+                )
+            )
+            html_body = (
+                f"<p>Hello <strong>{safe_name}</strong>,</p>"
+                f"<p>Congratulations! Your donor application (<strong>{html.escape(updated_app.blood_group)}</strong>) "
+                f"has been <strong>approved</strong> by an administrator.</p>"
+                f"<p>You are now listed as a verified donor and can respond to urgent blood requests.</p>"
+                + (
+                    f"<p><strong>Admin Note:</strong> {safe_note}</p>"
+                    if safe_note
+                    else ""
+                )
+            )
+        else:
+            subject = "Update on Your Donor Application — LifeDrop Blood Donation"
+            plain_body = (
+                f"Hello {updated_app.full_name},\n\n"
+                f"Your donor application could not be approved at this time.\n"
+                f"Reason: {updated_app.admin_note}\n\n"
+                f"You may submit a new application after addressing the issue above."
+            )
+            html_body = (
+                f"<p>Hello <strong>{safe_name}</strong>,</p>"
+                f"<p>Your donor application could not be approved at this time.</p>"
+                f"<p><strong>Reason:</strong> {safe_note}</p>"
+                f"<p>You may submit a new application after addressing the issue above.</p>"
+            )
+
+        background_tasks.add_task(
+            NotificationService.send_email,
+            applicant.email,
+            subject,
+            plain_body,
+            html_body,
+        )
+
     return updated_app
 
 
@@ -116,12 +340,38 @@ def get_admin_dashboard_stats(
     return AdminService.get_dashboard_stats(db, donor_db, receiver_db)
 
 
+@router.get(
+    "/donation-records",
+    response_model=AdminDonationRecordListResponse,
+    status_code=status.HTTP_200_OK,
+)
+def list_donation_records_for_admin(
+    verified: Optional[bool] = Query(
+        None, description="Filter by verified_by_admin status (true/false)"
+    ),
+    search: Optional[str] = Query(
+        None, description="Search by donor name, username, blood group, location, or ID"
+    ),
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=1_000_000),
+    db: Session = Depends(get_db),
+    _admin_user: User = Depends(require_admin),
+):
+    return AdminService.list_donation_records(
+        db=db,
+        verified=verified,
+        search=search,
+        limit=limit,
+        offset=offset,
+    )
+
+
 @router.patch(
     "/donation-records/{record_id}/verify",
     response_model=DonationRecordResponse,
 )
 def verify_donation_record_by_admin(
-    record_id: int,
+    record_id: int = Path(..., ge=1, le=9223372036854775807),
     admin_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
     donor_db: Session = Depends(get_donor_db),
@@ -136,3 +386,23 @@ def verify_donation_record_by_admin(
         actor=admin_user,
     )
     return record
+
+
+@router.get(
+    "/audit-logs",
+    response_model=AuditLogListResponse,
+    status_code=status.HTTP_200_OK,
+)
+def get_audit_logs(
+    action: Optional[str] = Query(None),
+    limit: int = Query(30, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=1_000_000),
+    db: Session = Depends(get_db),
+    _admin_user: User = Depends(require_admin),
+):
+    return AdminService.list_audit_logs(
+        db=db,
+        action=action,
+        limit=limit,
+        offset=offset,
+    )

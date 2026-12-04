@@ -5,7 +5,13 @@ from sqlalchemy import engine_from_config, pool
 
 from app.core.config import settings
 from app.core.database import Base
-from app.models import blood_request, donation_record, user  # noqa: F401
+from app.models import (  # noqa: F401
+    admin_record,
+    audit_log,
+    blood_request,
+    donation_record,
+    user,
+)
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)

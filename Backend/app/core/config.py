@@ -13,7 +13,6 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "*"
 
     DATABASE_URL: str = "sqlite:///./blood_donation.db"
-    ADMIN_DATABASE_URL: str = "sqlite:///./admin_users.db"
     DONOR_DATABASE_URL: str = "sqlite:///./donors.db"
     RECEIVER_DATABASE_URL: str = "sqlite:///./receivers.db"
 
@@ -37,13 +36,24 @@ class Settings(BaseSettings):
     @classmethod
     def validate_secret_key(cls, v: str, info: ValidationInfo) -> str:
         env = (info.data or {}).get("ENVIRONMENT", "production").lower()
-        if env == "production" and (
-            v == "change-this-secret-key-in-production" or len(v) < 32
-        ):
+        clean = v.strip()
+        lowered = clean.lower()
+        placeholder_tokens = (
+            "change-this",
+            "replace-with",
+            "your-secret",
+            "your_secret",
+            "placeholder",
+            "changeme",
+            "example",
+            "secret-key-in-production",
+        )
+        is_placeholder = any(token in lowered for token in placeholder_tokens)
+        if env == "production" and (is_placeholder or len(clean) < 32):
             raise ValueError(
-                "In production, SECRET_KEY must be changed and at least 32 characters long."
+                "In production, SECRET_KEY must be a non-placeholder secret at least 32 characters long."
             )
-        return v
+        return clean
 
 
 settings = Settings()

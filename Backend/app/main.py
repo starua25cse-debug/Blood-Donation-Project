@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 import logging
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,11 +7,10 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from slowapi.util import get_remote_address
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
 import app.core.sqlite_tuning  # noqa: F401
 from app.api.v1 import api_router
-from app.core.admin_database import AdminBase, admin_engine
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.core.donor_database import DonorBase, donor_engine
@@ -27,25 +27,43 @@ from app.models import (  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
-Base.metadata.create_all(bind=engine)
-AdminBase.metadata.create_all(bind=admin_engine)
-DonorBase.metadata.create_all(bind=donor_engine)
-ReceiverBase.metadata.create_all(bind=receiver_engine)
+
+def init_databases() -> None:
+    Base.metadata.create_all(bind=engine)
+    if engine.dialect.name == "sqlite":
+        with engine.begin() as conn:
+            cols = {col["name"] for col in inspect(conn).get_columns("users")}
+            if "token_version" not in cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1"
+                    )
+                )
+    DonorBase.metadata.create_all(bind=donor_engine)
+    ReceiverBase.metadata.create_all(bind=receiver_engine)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_databases()
+    yield
+
 
 limiter = Limiter(
     key_func=get_remote_address, default_limits=[settings.RATE_LIMIT_PER_MINUTE]
 )
 
-app = FastAPI(title=settings.APP_NAME)
+app = FastAPI(title=settings.APP_NAME, lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
 
 origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
+allow_all_origins = not origins or origins == ["*"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins or ["*"],
-    allow_credentials=True,
+    allow_origins=["*"] if allow_all_origins else origins,
+    allow_credentials=not allow_all_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -80,7 +98,6 @@ def health_check():
     db_status = {}
     for name, eng in [
         ("main_db", engine),
-        ("admin_db", admin_engine),
         ("donor_db", donor_engine),
         ("receiver_db", receiver_engine),
     ]:

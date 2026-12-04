@@ -92,8 +92,12 @@ class AuthService:
             )
 
         return {
-            "access_token": create_access_token({"sub": str(user.id)}),
-            "refresh_token": create_refresh_token({"sub": str(user.id)}),
+            "access_token": create_access_token(
+                {"sub": str(user.id), "tv": user.token_version}
+            ),
+            "refresh_token": create_refresh_token(
+                {"sub": str(user.id), "tv": user.token_version}
+            ),
             "token_type": "bearer",
         }
 
@@ -154,5 +158,6 @@ class AuthService:
         user.password_hash = hash_password(new_password)
         user.reset_token_hash = None
         user.reset_token_expires_at = None
+        user.token_version = (user.token_version or 1) + 1
         db.add(user)
         db.commit()

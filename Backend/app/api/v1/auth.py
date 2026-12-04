@@ -1,11 +1,12 @@
 from datetime import datetime, timezone
+import html
 from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.v1.deps import get_current_user, oauth2_scheme
+from app.api.v1.deps import get_current_user, oauth2_scheme, parse_token_subject_id
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import (
@@ -37,6 +38,13 @@ class LogoutRequest(BaseModel):
     refresh_token: Optional[str] = None
 
 
+def _prune_expired_revoked_tokens(db: Session) -> None:
+    now = datetime.now(timezone.utc)
+    db.query(RevokedToken).filter(RevokedToken.expires_at < now).delete(
+        synchronize_session=False
+    )
+
+
 def _revoke_token_payload(db: Session, payload: Optional[dict]) -> None:
     if not payload:
         return
@@ -66,7 +74,8 @@ def login(
 @router.post("/refresh", response_model=TokenResponse)
 def refresh_tokens(payload: RefreshTokenRequest, db: Session = Depends(get_db)):
     decoded = decode_token(payload.refresh_token, expected_type="refresh")
-    if not decoded or not decoded.get("sub") or not decoded.get("jti"):
+    user_id = parse_token_subject_id(decoded.get("sub")) if decoded else None
+    if not decoded or user_id is None or not decoded.get("jti"):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid refresh token",
@@ -82,19 +91,29 @@ def refresh_tokens(payload: RefreshTokenRequest, db: Session = Depends(get_db)):
             detail="Refresh token has been revoked",
         )
 
-    user = db.query(User).filter(User.id == int(decoded["sub"])).first()
+    user = db.query(User).filter(User.id == user_id).first()
     if not user or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User inactive or not found",
         )
+    if decoded.get("tv") != user.token_version:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token is no longer valid",
+        )
 
+    _prune_expired_revoked_tokens(db)
     _revoke_token_payload(db, decoded)
     db.commit()
 
     return {
-        "access_token": create_access_token({"sub": str(user.id)}),
-        "refresh_token": create_refresh_token({"sub": str(user.id)}),
+        "access_token": create_access_token(
+            {"sub": str(user.id), "tv": user.token_version}
+        ),
+        "refresh_token": create_refresh_token(
+            {"sub": str(user.id), "tv": user.token_version}
+        ),
         "token_type": "bearer",
     }
 
@@ -111,8 +130,16 @@ def logout(
 
     if payload and payload.refresh_token:
         refresh_decoded = decode_token(payload.refresh_token, expected_type="refresh")
-        _revoke_token_payload(db, refresh_decoded)
+        if refresh_decoded:
+            refresh_user_id = parse_token_subject_id(refresh_decoded.get("sub"))
+            if refresh_user_id != _current_user.id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Refresh token does not belong to the current user",
+                )
+            _revoke_token_payload(db, refresh_decoded)
 
+    _prune_expired_revoked_tokens(db)
     db.commit()
     return {"message": "Logged out successfully"}
 
@@ -138,8 +165,9 @@ def forgot_password(
             f"{raw_token}\n\n"
             f"If you did not request this, please ignore this email."
         )
+        safe_first_name = html.escape(user.first_name)
         html_body = (
-            f"<p>Hello <strong>{user.first_name}</strong>,</p>"
+            f"<p>Hello <strong>{safe_first_name}</strong>,</p>"
             f"<p>Use the token below within <strong>30 minutes</strong> to reset your password:</p>"
             f"<pre style='background:#f1f5f9;padding:12px;border-radius:6px;'>{raw_token}</pre>"
         )

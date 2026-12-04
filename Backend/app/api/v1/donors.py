@@ -1,12 +1,18 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.api.v1.deps import get_current_user, require_verified_donor
+from app.api.v1.deps import (
+    get_current_user,
+    normalize_blood_group_query,
+    require_verified_donor,
+)
+from app.core.database import get_db
 from app.core.donor_database import get_donor_db
 from app.core.receiver_database import get_receiver_db
+from app.core.time_utils import dhaka_today
 from app.models.donor_profile import DonorApplication, DonorNotification, DonorProfile
 from app.models.receiver_profile import ReceiverBloodRequest
 from app.models.user import User
@@ -35,15 +41,6 @@ def _mask_nid(nid: str | None) -> str | None:
     return "*" * (len(nid) - 4) + nid[-4:]
 
 
-def _normalize_blood_group_query(bg: str | None) -> str | None:
-    if not bg:
-        return None
-    cleaned = bg.strip().upper()
-    if cleaned in {"A", "B", "AB", "O"}:
-        cleaned = f"{cleaned}+"
-    return cleaned
-
-
 @router.get("/emergency", response_model=EmergencyDonorListResponse)
 def get_emergency_donors(
     search: str | None = Query(
@@ -66,19 +63,21 @@ def get_emergency_donors(
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0, le=1_000_000),
     _current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
     donor_db: Session = Depends(get_donor_db),
 ):
     return DonorService.get_emergency_donors(
         donor_db=donor_db,
         search=search,
-        blood_group=_normalize_blood_group_query(blood_group),
-        compatible_with=_normalize_blood_group_query(compatible_with),
+        blood_group=normalize_blood_group_query(blood_group),
+        compatible_with=normalize_blood_group_query(compatible_with),
         area=area,
         only_eligible_now=only_eligible_now,
         sort_by=sort_by,
         sort_order=sort_order,
         limit=limit,
         offset=offset,
+        db=db,
     )
 
 
@@ -147,9 +146,12 @@ def get_my_donor_profile(
 def update_my_donor_profile(
     payload: DonorSelfUpdate,
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
     donor_db: Session = Depends(get_donor_db),
 ):
-    result = DonorService.update_own_donor_profile(donor_db, current_user, payload)
+    result = DonorService.update_own_donor_profile(
+        donor_db, current_user, payload, db=db
+    )
     result["nid_number"] = _mask_nid(result.get("nid_number"))
     return result
 
@@ -170,7 +172,8 @@ def get_urgent_requests_for_verified_donor(
 
     query = receiver_db.query(ReceiverBloodRequest).filter(
         ReceiverBloodRequest.status == "open",
-        ReceiverBloodRequest.needed_date >= date.today(),
+        ReceiverBloodRequest.needed_date >= dhaka_today(),
+        ReceiverBloodRequest.requester_id != verified_profile.user_id,
         ReceiverBloodRequest.blood_group.in_(compatible_receiver_groups),
     )
 
@@ -239,7 +242,7 @@ def mark_all_notifications_as_read(
     response_model=DonorNotificationResponse,
 )
 def mark_notification_as_read(
-    notification_id: int,
+    notification_id: int = Path(..., ge=1, le=9223372036854775807),
     verified_profile: DonorProfile = Depends(require_verified_donor),
     donor_db: Session = Depends(get_donor_db),
 ):

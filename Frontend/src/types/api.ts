@@ -19,16 +19,17 @@ export type MedicalCondition =
   | "other";
 export type UrgencyLevel = "critical" | "urgent" | "normal";
 export type PledgeStatus = "pledged" | "completed" | "cancelled";
+export type ApplicationStatus = "pending" | "approved" | "rejected";
 
 export const BLOOD_GROUPS: BloodGroup[] = [
-  "A+",
-  "A-",
-  "B+",
-  "B-",
-  "AB+",
-  "AB-",
-  "O+",
   "O-",
+  "O+",
+  "A-",
+  "A+",
+  "B-",
+  "B+",
+  "AB-",
+  "AB+",
 ];
 
 export const MEDICAL_CONDITIONS: { value: MedicalCondition; label: string }[] =
@@ -41,6 +42,18 @@ export const MEDICAL_CONDITIONS: { value: MedicalCondition; label: string }[] =
     { value: "dialysis", label: "Dialysis" },
     { value: "other", label: "Other" },
   ];
+
+export const COMPATIBLE_DONORS_FOR_RECEIVER: Record<BloodGroup, BloodGroup[]> =
+  {
+    "O-": ["O-"],
+    "O+": ["O-", "O+"],
+    "A-": ["O-", "A-"],
+    "A+": ["O-", "O+", "A-", "A+"],
+    "B-": ["O-", "B-"],
+    "B+": ["O-", "O+", "B-", "B+"],
+    "AB-": ["O-", "A-", "B-", "AB-"],
+    "AB+": ["O-", "O+", "A-", "A+", "B-", "B+", "AB-", "AB+"],
+  };
 
 export interface LoginRequest {
   username: string;
@@ -110,7 +123,7 @@ export interface BloodRequestCreate {
   needed_date: string;
   urgency: UrgencyLevel;
   contact_person: string;
-  contact_phone: string;
+  contact_phone: string | null;
   present_address?: string | null;
   permanent_address?: string | null;
   notes?: string | null;
@@ -135,11 +148,33 @@ export interface BloodRequestResponse {
   hospital_address: string;
   ward_or_cabin: string | null;
   contact_person: string;
-  contact_phone: string;
+  contact_phone: string | null;
   present_address: string;
   permanent_address: string | null;
   notes: string | null;
   status: RequestStatus;
+  created_at: string;
+}
+
+export interface BloodRequestPledgeCreate {
+  units_pledged: number;
+  message?: string | null;
+}
+
+export interface BloodRequestPledgeStatusUpdate {
+  status: "completed" | "cancelled";
+}
+
+export interface BloodRequestPledgeResponse {
+  id: number;
+  request_id: number;
+  donor_user_id: number;
+  donor_name: string;
+  donor_phone: string;
+  donor_blood_group: BloodGroup;
+  units_pledged: number;
+  message: string | null;
+  status: PledgeStatus;
   created_at: string;
 }
 
@@ -161,6 +196,13 @@ export interface DonationRecordResponse {
   notes: string | null;
   verified_by_admin: boolean;
   created_at: string;
+}
+
+export interface NextDonationInfo {
+  last_donation_date: string | null;
+  next_eligible_date: string;
+  can_donate_now: boolean;
+  days_remaining: number;
 }
 
 export interface DonorApplicationCreate {
@@ -194,7 +236,7 @@ export interface DonorApplicationResponse {
   weight_kg: number | null;
   medical_notes: string | null;
   last_donation_date: string | null;
-  status: string;
+  status: ApplicationStatus | string;
   admin_note: string | null;
   reviewed_by_admin_id: number | null;
   created_at: string;
@@ -212,4 +254,217 @@ export interface EmergencyDonorItem {
   tel_link: string | null;
   present_address: string | null;
   education_institution: string | null;
+  is_available: boolean;
+  is_verified: boolean;
+  can_donate_now: boolean;
+  days_remaining: number;
+  next_eligible_date: string | null;
+  last_donation_date: string | null;
+}
+
+export interface EmergencyDonorListResponse {
+  filter_blood_group: string | null;
+  compatible_with_group: string | null;
+  area: string | null;
+  total_count: number;
+  count: number;
+  limit: number;
+  offset: number;
+  donors: EmergencyDonorItem[];
+}
+
+export interface DonorNotificationResponse {
+  id: number;
+  donor_profile_id: number;
+  user_id: number;
+  blood_request_id: number;
+  title: string;
+  blood_group: string;
+  urgency: UrgencyLevel | string;
+  patient_name: string;
+  patient_age: number;
+  medical_condition: string;
+  hospital_name: string;
+  hospital_address: string;
+  ward_or_cabin: string | null;
+  units_needed: number;
+  needed_date: string;
+  contact_person: string;
+  contact_phone: string | null;
+  message: string;
+  email_sent: boolean;
+  is_read: boolean;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface AdminRecordResponse {
+  id: number;
+  user_id: number;
+  username: string;
+  email: string;
+  promoted_by_admin_id: number | null;
+  created_at: string;
+}
+
+export interface PromoteUserResponse {
+  message: string;
+  user_id: number;
+  username: string;
+  role: string;
+  admin_record: AdminRecordResponse;
+}
+
+export interface AdminDashboardStats {
+  users: {
+    total: number;
+    active: number;
+    verified: number;
+    admins: number;
+  };
+  donors: {
+    total_verified: number;
+    available: number;
+    eligible_now: number;
+    pending_applications: number;
+    by_blood_group: Record<string, number>;
+  };
+  blood_requests: {
+    open: number;
+    critical_open: number;
+    fulfilled: number;
+  };
+  donations: {
+    total_records: number;
+    verified_records: number;
+    total_units_donated: number;
+  };
+}
+
+export interface AdminUserItem {
+  id: number;
+  first_name: string;
+  last_name: string;
+  username: string;
+  email: string;
+  phone: string;
+  role: RoleType;
+  blood_group: BloodGroup;
+  present_address: string;
+  permanent_address: string;
+  is_available: boolean;
+  is_active: boolean;
+  is_verified: boolean;
+  last_donation_date: string | null;
+  next_eligible_date: string | null;
+  can_donate_now: boolean;
+  days_remaining: number;
+  created_at: string;
+}
+
+export interface AdminUserListResponse {
+  total_count: number;
+  count: number;
+  limit: number;
+  offset: number;
+  users: AdminUserItem[];
+}
+
+export interface UserAdminUpdate {
+  role?: RoleType;
+  is_active?: boolean;
+  is_verified?: boolean;
+  is_available?: boolean;
+}
+
+export interface AdminDonationRecordItem {
+  id: number;
+  donor_id: number;
+  donor_name?: string;
+  donor_username?: string;
+  donor_blood_group?: BloodGroup;
+  request_id: number | null;
+  donation_date: string;
+  location: string;
+  units_donated: number;
+  notes: string | null;
+  verified_by_admin: boolean;
+  created_at: string;
+}
+
+export interface AdminDonationRecordListResponse {
+  total_count: number;
+  count: number;
+  limit: number;
+  offset: number;
+  records: AdminDonationRecordItem[];
+}
+
+export interface AdminDonorProfileItem {
+  id?: number;
+  donor_id: number;
+  user_id: number;
+  full_name: string;
+  username: string;
+  blood_group: BloodGroup;
+  mobile_number: string | null;
+  phone_number: string | null;
+  nid_number?: string | null;
+  education_institution: string | null;
+  date_of_birth?: string | null;
+  present_address: string | null;
+  permanent_address: string | null;
+  weight_kg: number | null;
+  medical_notes?: string | null;
+  is_available: boolean;
+  is_verified: boolean;
+  can_donate_now: boolean;
+  days_remaining: number;
+  last_donation_date: string | null;
+  next_eligible_date: string | null;
+  total_donations?: number;
+  updated_at?: string;
+  created_at?: string;
+}
+
+export interface AdminDonorListResponse {
+  total_count: number;
+  count: number;
+  limit: number;
+  offset: number;
+  donors: AdminDonorProfileItem[];
+}
+
+export interface AdminBloodRequestListResponse {
+  total_count: number;
+  count: number;
+  limit: number;
+  offset: number;
+  requests: BloodRequestResponse[];
+}
+
+export interface CleanupExpiredResponse {
+  message: string;
+  expired_count: number;
+}
+
+export interface AuditLogResponse {
+  id: number;
+  actor_user_id: number | null;
+  actor_role?: string | null;
+  actor_username?: string | null;
+  action: string;
+  target_type: string;
+  target_id: string | number | null;
+  details: string | null;
+  ip_address?: string | null;
+  created_at: string;
+}
+
+export interface AuditLogListResponse {
+  total_count: number;
+  count: number;
+  limit: number;
+  offset: number;
+  logs: AuditLogResponse[];
 }

@@ -163,7 +163,7 @@ def test_donor_application_approval_and_verification_sync(test_db):
     admin = _create_sample_user(
         test_db, username="admin1", email="admin@test.com", phone="01700000010"
     )
-    AdminService.promote_user_to_admin(test_db, test_db, admin.id, admin)
+    AdminService.promote_user_to_admin(test_db, admin.id, admin)
 
     applicant = _create_sample_user(
         test_db, username="karim", email="karim@test.com", phone="01700000011"

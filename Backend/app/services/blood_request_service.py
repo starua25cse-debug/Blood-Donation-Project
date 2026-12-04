@@ -1,8 +1,10 @@
 from datetime import date
 from fastapi import HTTPException, status
-from sqlalchemy import and_, asc, desc, func, or_
+from sqlalchemy import and_, asc, case, desc, func, or_, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.time_utils import dhaka_today
 from app.models.donation_record import DonationRecord
 from app.models.donor_profile import DonorProfile
 from app.models.receiver_profile import (
@@ -48,8 +50,21 @@ class BloodRequestService:
                 permanent_address=user.permanent_address or "N/A",
             )
             receiver_db.add(profile)
-            receiver_db.commit()
-            receiver_db.refresh(profile)
+            try:
+                receiver_db.commit()
+                receiver_db.refresh(profile)
+            except IntegrityError:
+                receiver_db.rollback()
+                profile = (
+                    receiver_db.query(ReceiverProfile)
+                    .filter(ReceiverProfile.user_id == user.id)
+                    .first()
+                )
+                if not profile:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Could not create receiver profile due to conflicting user details.",
+                    )
         return profile
 
     @staticmethod
@@ -60,17 +75,26 @@ class BloodRequestService:
         current_user: User,
         payload: BloodRequestPledgeCreate,
     ) -> tuple[BloodRequestPledge, ReceiverBloodRequest]:
-        req_obj = (
-            receiver_db.query(ReceiverBloodRequest)
-            .filter(ReceiverBloodRequest.id == request_id)
-            .first()
+        bind = receiver_db.get_bind()
+        if (
+            not receiver_db.in_transaction()
+            and bind is not None
+            and bind.dialect.name == "sqlite"
+        ):
+            receiver_db.execute(text("BEGIN IMMEDIATE"))
+
+        req_query = receiver_db.query(ReceiverBloodRequest).filter(
+            ReceiverBloodRequest.id == request_id
         )
+        if bind is not None and bind.dialect.name != "sqlite":
+            req_query = req_query.with_for_update()
+        req_obj = req_query.first()
         if not req_obj:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Blood request not found.",
             )
-        if req_obj.status != "open" or req_obj.needed_date < date.today():
+        if req_obj.status != "open" or req_obj.needed_date < dhaka_today():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="This blood request is no longer open.",
@@ -251,10 +275,27 @@ class BloodRequestService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only the requester or admin can mark a pledge as completed.",
             )
+        if new_status == "completed" and (
+            req_obj.status != "open" or req_obj.needed_date < dhaka_today()
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot complete a pledge for a blood request that is not open.",
+            )
 
+        prev_pledge_status = pledge.status
+        prev_req_status = req_obj.status
         pledge.status = new_status
         receiver_db.add(pledge)
         receiver_db.flush()
+
+        created_record: DonationRecord | None = None
+        existing_record: DonationRecord | None = None
+        prev_record_verified: bool | None = None
+        donor_user: User | None = None
+        prev_user_last_date: date | None = None
+        prev_user_available: bool | None = None
+        should_sync_donor_db = False
 
         if new_status == "completed":
             if req_obj.status == "open":
@@ -274,22 +315,41 @@ class BloodRequestService:
                     receiver_db.add(req_obj)
 
             if db is not None:
-                today = date.today()
-                record = DonationRecord(
-                    donor_id=pledge.donor_user_id,
-                    request_id=req_obj.id,
-                    donation_date=today,
-                    location=req_obj.hospital_name,
-                    units_donated=pledge.units_pledged,
-                    notes=f"Completed pledge #{pledge.id} for {req_obj.patient_name}",
-                    verified_by_admin=True,
+                today = dhaka_today()
+                existing_record = (
+                    db.query(DonationRecord)
+                    .filter(
+                        DonationRecord.donor_id == pledge.donor_user_id,
+                        DonationRecord.request_id == req_obj.id,
+                    )
+                    .first()
                 )
-                db.add(record)
+                increment_total = True
+                if existing_record is not None:
+                    prev_record_verified = existing_record.verified_by_admin
+                    if existing_record.verified_by_admin:
+                        increment_total = False
+                    else:
+                        existing_record.verified_by_admin = True
+                        db.add(existing_record)
+                else:
+                    created_record = DonationRecord(
+                        donor_id=pledge.donor_user_id,
+                        request_id=req_obj.id,
+                        donation_date=today,
+                        location=req_obj.hospital_name,
+                        units_donated=pledge.units_pledged,
+                        notes=f"Completed pledge #{pledge.id} for {req_obj.patient_name}",
+                        verified_by_admin=True,
+                    )
+                    db.add(created_record)
 
                 donor_user = (
                     db.query(User).filter(User.id == pledge.donor_user_id).first()
                 )
                 if donor_user:
+                    prev_user_last_date = donor_user.last_donation_date
+                    prev_user_available = donor_user.is_available
                     if (
                         donor_user.last_donation_date is None
                         or today >= donor_user.last_donation_date
@@ -297,23 +357,74 @@ class BloodRequestService:
                         donor_user.last_donation_date = today
                         donor_user.is_available = False
                         db.add(donor_user)
-                    db.commit()
-                    if donor_db is not None:
-                        DatabaseSyncService.sync_donation_update(
-                            donor_db=donor_db,
-                            user=donor_user,
-                            donation_date=today,
-                        )
-                else:
-                    db.commit()
 
-        receiver_db.commit()
+                db.flush()
+                if donor_user and donor_db is not None:
+                    DatabaseSyncService.sync_donation_update(
+                        donor_db=donor_db,
+                        user=donor_user,
+                        donation_date=today,
+                        increment_total=increment_total,
+                        commit=False,
+                    )
+                    should_sync_donor_db = True
+
+        try:
+            receiver_db.commit()
+        except Exception:
+            receiver_db.rollback()
+            if db is not None:
+                db.rollback()
+            if donor_db is not None:
+                donor_db.rollback()
+            raise
+
+        if new_status == "completed" and db is not None:
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+                if donor_db is not None:
+                    donor_db.rollback()
+                pledge.status = prev_pledge_status
+                req_obj.status = prev_req_status
+                receiver_db.add(pledge)
+                receiver_db.add(req_obj)
+                receiver_db.commit()
+                raise
+
+            if should_sync_donor_db and donor_db is not None:
+                try:
+                    donor_db.commit()
+                except Exception:
+                    donor_db.rollback()
+                    if created_record is not None:
+                        db.delete(created_record)
+                    elif (
+                        existing_record is not None
+                        and prev_record_verified is not None
+                    ):
+                        existing_record.verified_by_admin = prev_record_verified
+                        db.add(existing_record)
+                    if donor_user is not None:
+                        donor_user.last_donation_date = prev_user_last_date
+                        if prev_user_available is not None:
+                            donor_user.is_available = prev_user_available
+                        db.add(donor_user)
+                    db.commit()
+                    pledge.status = prev_pledge_status
+                    req_obj.status = prev_req_status
+                    receiver_db.add(pledge)
+                    receiver_db.add(req_obj)
+                    receiver_db.commit()
+                    raise
+
         receiver_db.refresh(pledge)
         return pledge
 
     @staticmethod
     def mark_expired_requests(receiver_db: Session) -> int:
-        today = date.today()
+        today = dhaka_today()
         updated = (
             receiver_db.query(ReceiverBloodRequest)
             .filter(
@@ -376,7 +487,7 @@ class BloodRequestService:
         return req_obj
 
     @staticmethod
-    def list_requests(
+    def _build_filtered_query(
         receiver_db: Session,
         search: str | None = None,
         blood_group: str | None = None,
@@ -385,12 +496,8 @@ class BloodRequestService:
         status_filter: str | None = "open",
         date_from: date | None = None,
         date_to: date | None = None,
-        sort_by: str = "created_at",
-        sort_order: str = "desc",
-        limit: int = 20,
-        offset: int = 0,
-    ) -> list[ReceiverBloodRequest]:
-        today = date.today()
+    ):
+        today = dhaka_today()
         query = receiver_db.query(ReceiverBloodRequest)
 
         if search and search.strip():
@@ -400,8 +507,13 @@ class BloodRequestService:
                 ReceiverBloodRequest.patient_name.ilike(pattern),
                 ReceiverBloodRequest.hospital_name.ilike(pattern),
                 ReceiverBloodRequest.contact_person.ilike(pattern),
+                ReceiverBloodRequest.contact_phone.ilike(pattern),
             ]
-            if term.isdigit() and 1 <= int(term) <= 9223372036854775807:
+            if (
+                term.isascii()
+                and term.isdigit()
+                and 1 <= int(term) <= 9223372036854775807
+            ):
                 search_conditions.append(ReceiverBloodRequest.id == int(term))
             query = query.filter(or_(*search_conditions))
 
@@ -443,24 +555,91 @@ class BloodRequestService:
         if date_to is not None:
             query = query.filter(ReceiverBloodRequest.needed_date <= date_to)
 
+        return query
+
+    @staticmethod
+    def _apply_sort(query, sort_by: str, sort_order: str):
+        urgency_rank = case(
+            (ReceiverBloodRequest.urgency == "critical", 3),
+            (ReceiverBloodRequest.urgency == "urgent", 2),
+            (ReceiverBloodRequest.urgency == "normal", 1),
+            else_=0,
+        )
         sort_columns = {
             "created_at": ReceiverBloodRequest.created_at,
             "patient_name": func.lower(ReceiverBloodRequest.patient_name),
             "needed_date": ReceiverBloodRequest.needed_date,
-            "urgency": ReceiverBloodRequest.urgency,
+            "urgency": urgency_rank,
             "units_needed": ReceiverBloodRequest.units_needed,
         }
         sort_col = sort_columns.get(
             sort_by.strip().lower(), ReceiverBloodRequest.created_at
         )
         direction_fn = asc if sort_order.strip().lower() == "asc" else desc
+        return query.order_by(direction_fn(sort_col), ReceiverBloodRequest.id.desc())
 
-        return (
-            query.order_by(direction_fn(sort_col), ReceiverBloodRequest.id.desc())
-            .offset(offset)
-            .limit(limit)
-            .all()
+    @staticmethod
+    def list_requests(
+        receiver_db: Session,
+        search: str | None = None,
+        blood_group: str | None = None,
+        medical_condition: str | None = None,
+        urgency: str | None = None,
+        status_filter: str | None = "open",
+        date_from: date | None = None,
+        date_to: date | None = None,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+        limit: int = 20,
+        offset: int = 0,
+    ) -> list[ReceiverBloodRequest]:
+        query = BloodRequestService._build_filtered_query(
+            receiver_db=receiver_db,
+            search=search,
+            blood_group=blood_group,
+            medical_condition=medical_condition,
+            urgency=urgency,
+            status_filter=status_filter,
+            date_from=date_from,
+            date_to=date_to,
         )
+        sorted_query = BloodRequestService._apply_sort(query, sort_by, sort_order)
+        return sorted_query.offset(offset).limit(limit).all()
+
+    @staticmethod
+    def list_requests_paginated(
+        receiver_db: Session,
+        search: str | None = None,
+        blood_group: str | None = None,
+        medical_condition: str | None = None,
+        urgency: str | None = None,
+        status_filter: str | None = "all",
+        date_from: date | None = None,
+        date_to: date | None = None,
+        sort_by: str = "created_at",
+        sort_order: str = "desc",
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict:
+        query = BloodRequestService._build_filtered_query(
+            receiver_db=receiver_db,
+            search=search,
+            blood_group=blood_group,
+            medical_condition=medical_condition,
+            urgency=urgency,
+            status_filter=status_filter,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        total = query.count()
+        sorted_query = BloodRequestService._apply_sort(query, sort_by, sort_order)
+        items = sorted_query.offset(offset).limit(limit).all()
+        return {
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "items": items,
+        }
 
     @staticmethod
     def update_request(
@@ -487,11 +666,38 @@ class BloodRequestService:
 
         updates = payload.model_dump(exclude_unset=True)
         effective_needed_date = updates.get("needed_date", req_obj.needed_date)
-        if updates.get("status") == "open" and effective_needed_date < date.today():
+        effective_status = updates.get("status", req_obj.status)
+        if effective_status == "open" and effective_needed_date < dhaka_today():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Cannot set status to open when needed_date is in the past.",
+                detail="Open blood request cannot have needed_date in the past.",
             )
+
+        effective_units_needed = updates.get("units_needed", req_obj.units_needed)
+        if effective_units_needed is not None:
+            completed_units = (
+                receiver_db.query(
+                    func.coalesce(func.sum(BloodRequestPledge.units_pledged), 0)
+                )
+                .filter(
+                    BloodRequestPledge.request_id == req_obj.id,
+                    BloodRequestPledge.status == "completed",
+                )
+                .scalar()
+                or 0
+            )
+            if effective_units_needed < completed_units:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"units_needed cannot be lower than already completed units ({completed_units}).",
+                )
+            if completed_units > 0 and effective_units_needed <= completed_units and effective_status == "open":
+                if updates.get("status") == "open":
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Cannot keep status as open when all needed units are already completed.",
+                    )
+                updates["status"] = "fulfilled"
 
         for field, value in updates.items():
             if value is None and field not in NULLABLE_REQUEST_FIELDS:

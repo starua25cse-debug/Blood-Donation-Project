@@ -4,16 +4,73 @@
   themes: light --default;
 }
 
-/* Smooth Scrolling */
+/* Base Typography: Soft Rounded Poppins + Outfit Headings */
 html {
   scroll-behavior: smooth;
+  font-family: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+body {
+  font-family: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background-color: #fafaf9;
+  color: #1c1917;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3,
+h4,
+.card-title {
+  font-family: 'Outfit', 'Poppins', sans-serif;
+  letter-spacing: -0.01em;
+}
+
+/* Clean Tabular Numbers */
+.font-mono-num {
+  font-family: 'Outfit', 'Poppins', sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Shared Surface Card */
+.surface-card {
+  background-color: #ffffff;
+  border: 1px solid #e4e4e7;
+  border-radius: 0.875rem;
+  box-shadow: 0 1px 2px 0 rgba(24, 24, 27, 0.03);
+}
+
+/* Smooth Global Interactive Controls */
+a,
+button,
+input,
+select,
+textarea,
+.badge,
+.tab {
+  transition: color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease;
+}
+
+/* Soft Focus Ring for Form Inputs */
+.input:focus,
+.select:focus,
+.textarea:focus {
+  outline: none;
+  border-color: #e11d48;
+  box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.12);
 }
 
 /* Custom Keyframes (60fps GPU-Accelerated) */
 @keyframes pageFadeSlide {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(8px);
   }
 
   to {
@@ -44,20 +101,38 @@ html {
   }
 }
 
+@keyframes criticalPulse {
+
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+
+  50% {
+    transform: scale(1.45);
+    opacity: 0.45;
+  }
+}
+
+/* Page & Modal Entrance Utilities */
 .animate-page-enter {
-  animation: pageFadeSlide 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: pageFadeSlide 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
 }
 
 .animate-modal-enter {
-  animation: modalScaleIn 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: modalScaleIn 0.25s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
 }
 
 .animate-backdrop-enter {
-  animation: backdropFadeIn 0.22s ease-out both;
+  animation: backdropFadeIn 0.2s ease-out both;
 }
 
+/* Staggered Card Reveal */
 .animate-card-item {
-  animation: pageFadeSlide 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: pageFadeSlide 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .stagger-1 {
@@ -84,27 +159,40 @@ html {
   animation-delay: 240ms;
 }
 
+/* Critical Emergency Pulse Indicator */
+.critical-pulse-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background-color: #ef4444;
+  animation: criticalPulse 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+/* Smooth Card Hover & Tactile Button Feel */
 .card-smooth {
-  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 0.28s cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 0.28s ease;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.25s ease;
+  will-change: transform;
 }
 
 .card-smooth:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 12px 24px -8px rgba(0, 0, 0, 0.1);
+  transform: translateY(-3px);
+  box-shadow: 0 14px 28px -10px rgba(28, 25, 23, 0.09);
 }
 
 .btn {
-  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
     background-color 0.2s ease,
     box-shadow 0.2s ease;
 }
 
 .btn:active:not(:disabled) {
-  transform: scale(0.97);
+  transform: scale(0.965);
 }
 
+/* Accessibility: Reduced Motion */
 @media (prefers-reduced-motion: reduce) {
 
   *,

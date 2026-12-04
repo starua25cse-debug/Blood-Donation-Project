@@ -1,17 +1,25 @@
 import React from "react";
 import { Navigate, Outlet, useLocation } from "react-router";
-import { useAuth } from "../../context/AuthContext";
+import { useAuth } from "../../context/useAuth";
+
+const RouteLoader: React.FC = () => (
+  <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 space-y-6 animate-pulse">
+    <div className="h-8 w-56 rounded-lg bg-zinc-200" />
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="h-28 rounded-xl bg-zinc-100 border border-zinc-200" />
+      <div className="h-28 rounded-xl bg-zinc-100 border border-zinc-200" />
+      <div className="h-28 rounded-xl bg-zinc-100 border border-zinc-200" />
+    </div>
+    <div className="h-64 rounded-xl bg-zinc-100 border border-zinc-200" />
+  </div>
+);
 
 export const ProtectedRoute: React.FC = () => {
   const { isAuthenticated, isLoading } = useAuth();
   const location = useLocation();
 
   if (isLoading) {
-    return (
-      <div className="min-h-[60vh] flex items-center justify-center">
-        <span className="loading loading-spinner loading-lg text-error"></span>
-      </div>
-    );
+    return <RouteLoader />;
   }
 
   if (!isAuthenticated) {
@@ -26,11 +34,7 @@ export const AdminRoute: React.FC = () => {
   const location = useLocation();
 
   if (isLoading) {
-    return (
-      <div className="min-h-[60vh] flex items-center justify-center">
-        <span className="loading loading-spinner loading-lg text-error"></span>
-      </div>
-    );
+    return <RouteLoader />;
   }
 
   if (!isAuthenticated) {
@@ -48,11 +52,7 @@ export const GuestRoute: React.FC = () => {
   const { isAuthenticated, isAdmin, isLoading } = useAuth();
 
   if (isLoading) {
-    return (
-      <div className="min-h-[60vh] flex items-center justify-center">
-        <span className="loading loading-spinner loading-lg text-error"></span>
-      </div>
-    );
+    return <RouteLoader />;
   }
 
   if (isAuthenticated) {

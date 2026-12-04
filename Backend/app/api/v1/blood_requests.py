@@ -12,7 +12,11 @@ from fastapi import (
 )
 from sqlalchemy.orm import Session
 
-from app.api.v1.deps import get_current_user
+from app.api.v1.deps import (
+    get_current_user,
+    get_optional_current_user,
+    normalize_blood_group_query,
+)
 from app.core.database import get_db
 from app.core.donor_database import get_donor_db
 from app.core.receiver_database import get_receiver_db
@@ -32,13 +36,19 @@ from app.services.notification_service import NotificationService
 router = APIRouter(prefix="/blood-requests", tags=["Blood Requests"])
 
 
-def _normalize_blood_group_query(bg: str | None) -> str | None:
-    if not bg:
-        return None
-    cleaned = bg.strip().upper()
-    if cleaned in {"A", "B", "AB", "O"}:
-        cleaned = f"{cleaned}+"
-    return cleaned
+def _serialize_blood_request(
+    req_obj: ReceiverBloodRequest, is_authenticated: bool
+) -> BloodRequestResponse:
+    item = BloodRequestResponse.model_validate(req_obj)
+    if not is_authenticated:
+        return item.model_copy(
+            update={
+                "contact_phone": None,
+                "ward_or_cabin": None,
+                "permanent_address": None,
+            }
+        )
+    return item
 
 
 @router.post(
@@ -79,12 +89,13 @@ def list_blood_requests(
     sort_order: Literal["asc", "desc"] = Query("desc"),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0, le=1_000_000),
+    current_user: User | None = Depends(get_optional_current_user),
     receiver_db: Session = Depends(get_receiver_db),
 ):
-    return BloodRequestService.list_requests(
+    items = BloodRequestService.list_requests(
         receiver_db=receiver_db,
         search=search,
-        blood_group=_normalize_blood_group_query(blood_group),
+        blood_group=normalize_blood_group_query(blood_group),
         medical_condition=medical_condition,
         urgency=urgency,
         status_filter=status_filter,
@@ -95,11 +106,14 @@ def list_blood_requests(
         limit=limit,
         offset=offset,
     )
+    is_authenticated = current_user is not None
+    return [_serialize_blood_request(item, is_authenticated) for item in items]
 
 
 @router.get("/{request_id}", response_model=BloodRequestResponse)
 def get_blood_request(
     request_id: int = Path(..., ge=1, le=9223372036854775807),
+    current_user: User | None = Depends(get_optional_current_user),
     receiver_db: Session = Depends(get_receiver_db),
 ):
     req_obj = (
@@ -112,7 +126,7 @@ def get_blood_request(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Blood request not found.",
         )
-    return req_obj
+    return _serialize_blood_request(req_obj, current_user is not None)
 
 
 @router.patch("/{request_id}", response_model=BloodRequestResponse)

@@ -1,27 +1,48 @@
 import React from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import {
-  FaTachometerAlt,
-  FaHandHoldingMedical,
-  FaHistory,
-  FaUserCheck,
-  FaUserCog,
-  FaUserShield,
-  FaUsers,
-  FaClipboardCheck,
-  FaHome,
-} from "react-icons/fa";
+  ArrowLeftRight,
+  ChevronRight,
+  ClipboardCheck,
+  FileClock,
+  HeartHandshake,
+  History,
+  Home,
+  LayoutDashboard,
+  Settings,
+  ShieldCheck,
+  UserCheck,
+  Users,
+} from "lucide-react";
 import { Navbar } from "./Navbar";
 import { Footer } from "./Footer";
-import { useAuth } from "../../context/AuthContext";
+import { useAuth } from "../../context/useAuth";
+
+const SEGMENT_LABELS: Record<string, string> = {
+  dashboard: "Dashboard",
+  "donor-apply": "Donor Verification",
+  donations: "Donation History",
+  profile: "Profile Settings",
+  admin: "Admin Console",
+  applications: "Donor Applications",
+  users: "User & Record Controls",
+  donors: "Verified Donors",
+  "audit-logs": "Audit Logs",
+};
 
 export const MainLayout: React.FC = () => {
   const location = useLocation();
 
+  const topRouteKey = location.pathname.startsWith("/dashboard")
+    ? "dashboard-shell"
+    : location.pathname.startsWith("/admin")
+      ? "admin-shell"
+      : location.pathname;
+
   return (
-    <div className="min-h-screen flex flex-col bg-base-100">
+    <div className="min-h-screen flex flex-col bg-stone-50 text-zinc-900">
       <Navbar />
-      <main key={location.pathname} className="flex-1 animate-page-enter">
+      <main key={topRouteKey} className="flex-1 animate-page-enter">
         <Outlet />
       </main>
       <Footer />
@@ -37,115 +58,156 @@ export const DashboardLayout: React.FC<{ adminMode?: boolean }> = ({
   const pathSegments = location.pathname.split("/").filter(Boolean);
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
-    isActive
-      ? "active bg-error text-white font-semibold transition-all duration-200"
-      : "hover:bg-base-200 transition-all duration-200";
+    `flex items-center gap-2.5 h-9 px-3 rounded-lg text-sm transition-all duration-200 whitespace-nowrap ${
+      isActive
+        ? "bg-red-50 text-red-700 font-medium border border-red-200/70 shadow-2xs"
+        : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100/80"
+    }`;
+
+  const memberLinks = [
+    { to: "/dashboard", label: "Overview", icon: LayoutDashboard, end: true },
+    {
+      to: "/dashboard/donor-apply",
+      label: "Donor Verification",
+      icon: UserCheck,
+    },
+    { to: "/dashboard/donations", label: "Donation History", icon: History },
+    { to: "/dashboard/profile", label: "Profile Settings", icon: Settings },
+  ];
+
+  const adminLinks = [
+    { to: "/admin", label: "Admin Overview", icon: ShieldCheck, end: true },
+    {
+      to: "/admin/applications",
+      label: "Donor Applications",
+      icon: ClipboardCheck,
+    },
+    { to: "/admin/users", label: "Users & Records", icon: Users },
+    {
+      to: "/admin/donors",
+      label: "Verified Donors",
+      icon: HeartHandshake,
+    },
+    { to: "/admin/audit-logs", label: "Audit Logs", icon: FileClock },
+  ];
+
+  const links = adminMode ? adminLinks : memberLinks;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-6">
-      <div className="breadcrumbs text-sm mb-4 bg-base-200/60 px-4 py-2 rounded-lg">
-        <ul>
-          <li>
-            <Link
-              to="/"
-              className="flex items-center gap-1 hover:text-error transition-colors"
-            >
-              <FaHome /> Home
-            </Link>
-          </li>
-          {pathSegments.map((seg, idx) => {
-            const url = "/" + pathSegments.slice(0, idx + 1).join("/");
-            return (
-              <li key={url} className="capitalize">
-                <Link to={url} className="hover:text-error transition-colors">
-                  {seg.replace("-", " ")}
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+      {/* Breadcrumbs */}
+      <nav
+        aria-label="Breadcrumb"
+        className="flex items-center gap-1.5 text-xs text-zinc-500 mb-6"
+      >
+        <Link
+          to="/"
+          className="inline-flex items-center gap-1 hover:text-zinc-900 transition-colors"
+        >
+          <Home className="w-3.5 h-3.5" strokeWidth={1.75} />
+          <span>Home</span>
+        </Link>
+        {pathSegments.map((seg, idx) => {
+          const url = "/" + pathSegments.slice(0, idx + 1).join("/");
+          const isLast = idx === pathSegments.length - 1;
+          const label = SEGMENT_LABELS[seg] || seg.replace(/-/g, " ");
+          return (
+            <React.Fragment key={url}>
+              <ChevronRight className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              {isLast ? (
+                <span className="font-medium text-zinc-800">{label}</span>
+              ) : (
+                <Link
+                  to={url}
+                  className="hover:text-zinc-900 transition-colors"
+                >
+                  {label}
                 </Link>
-              </li>
+              )}
+            </React.Fragment>
+          );
+        })}
+      </nav>
+
+      {/* Mobile Horizontal Quick-Nav */}
+      <div className="lg:hidden mb-5 -mx-4 px-4 overflow-x-auto">
+        <div className="flex items-center gap-2 pb-1">
+          {links.map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                className={linkClass}
+              >
+                <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                <span>{item.label}</span>
+              </NavLink>
             );
           })}
-        </ul>
+          {isAdmin && (
+            <Link
+              to={adminMode ? "/dashboard" : "/admin"}
+              className="flex items-center gap-2 h-9 px-3 rounded-lg text-sm border border-zinc-200 bg-white text-zinc-700 whitespace-nowrap hover:bg-zinc-50 transition-colors"
+            >
+              <ArrowLeftRight className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+              <span>{adminMode ? "Member View" : "Admin Console"}</span>
+            </Link>
+          )}
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <aside className="lg:col-span-3">
-          <div className="card bg-base-100 border border-base-200 shadow-xs">
-            <div className="card-body p-3">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-base-content/60 px-3 pt-2">
-                {adminMode ? "Admin Controls" : "Member Menu"}
-              </h3>
-              <ul className="menu menu-md gap-1 w-full">
-                {!adminMode ? (
-                  <>
-                    <li>
-                      <NavLink to="/dashboard" end className={linkClass}>
-                        <FaTachometerAlt /> Overview & Requests
-                      </NavLink>
-                    </li>
-                    <li>
-                      <NavLink
-                        to="/dashboard/donor-apply"
-                        className={linkClass}
-                      >
-                        <FaUserCheck /> Donor Verification
-                      </NavLink>
-                    </li>
-                    <li>
-                      <NavLink to="/dashboard/donations" className={linkClass}>
-                        <FaHistory /> Donation History
-                      </NavLink>
-                    </li>
-                    <li>
-                      <NavLink to="/dashboard/profile" className={linkClass}>
-                        <FaUserCog /> Profile Settings
-                      </NavLink>
-                    </li>
-                    {isAdmin && (
-                      <>
-                        <div className="divider my-1"></div>
-                        <li>
-                          <NavLink
-                            to="/admin"
-                            className="text-error font-semibold"
-                          >
-                            <FaUserShield /> Switch to Admin Panel
-                          </NavLink>
-                        </li>
-                      </>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <li>
-                      <NavLink to="/admin" end className={linkClass}>
-                        <FaUserShield /> Admin Overview
-                      </NavLink>
-                    </li>
-                    <li>
-                      <NavLink to="/admin/applications" className={linkClass}>
-                        <FaClipboardCheck /> Donor Applications
-                      </NavLink>
-                    </li>
-                    <li>
-                      <NavLink to="/admin/users" className={linkClass}>
-                        <FaUsers /> Manage Users
-                      </NavLink>
-                    </li>
-                    <div className="divider my-1"></div>
-                    <li>
-                      <NavLink to="/dashboard">
-                        <FaHandHoldingMedical /> User Dashboard
-                      </NavLink>
-                    </li>
-                  </>
-                )}
-              </ul>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Desktop Sidebar */}
+        <aside className="hidden lg:block lg:col-span-3 lg:sticky lg:top-24">
+          <div className="surface-card p-3 space-y-3">
+            <div>
+              <p className="px-3 pt-1 pb-2 text-xs font-medium text-zinc-400">
+                {adminMode ? "Administration" : "Member Workspace"}
+              </p>
+              <nav className="space-y-1">
+                {links.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      end={item.end}
+                      className={linkClass}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                      <span>{item.label}</span>
+                    </NavLink>
+                  );
+                })}
+              </nav>
             </div>
+
+            {isAdmin && (
+              <div className="pt-2 border-t border-zinc-100">
+                <Link
+                  to={adminMode ? "/dashboard" : "/admin"}
+                  className="flex items-center justify-between h-9 px-3 rounded-lg text-sm font-medium text-zinc-700 hover:bg-zinc-100 transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    <ArrowLeftRight
+                      className="w-4 h-4 text-red-600"
+                      strokeWidth={1.75}
+                    />
+                    {adminMode ? "Member Dashboard" : "Admin Console"}
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
+                </Link>
+              </div>
+            )}
           </div>
         </aside>
 
+        {/* Main Panel */}
         <section
           key={location.pathname}
-          className="lg:col-span-9 animate-page-enter"
+          className="lg:col-span-9 min-w-0 animate-page-enter"
         >
           <Outlet />
         </section>

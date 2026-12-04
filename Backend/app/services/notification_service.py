@@ -181,9 +181,12 @@ class NotificationService:
 
     @staticmethod
     def notify_matching_donors_for_request(request_id: int) -> None:
+        req_snapshot: dict | None = None
+        email_targets: list[dict] = []
+
+        receiver_db = ReceiverSessionLocal()
         donor_db = DonorSessionLocal()
         main_db = SessionLocal()
-        receiver_db = ReceiverSessionLocal()
         try:
             req: Optional[ReceiverBloodRequest] = (
                 receiver_db.query(ReceiverBloodRequest)
@@ -218,10 +221,12 @@ class NotificationService:
                 return
 
             user_ids = [d.user_id for d in donors]
-            users = main_db.query(User).filter(User.id.in_(user_ids)).all()
-            email_by_user_id = {
-                u.id: u.email for u in users if getattr(u, "email", None)
-            }
+            active_users = (
+                main_db.query(User)
+                .filter(User.id.in_(user_ids), User.is_active.is_(True))
+                .all()
+            )
+            email_by_active_user_id = {u.id: u.email for u in active_users}
 
             plain_message = NotificationService.build_plain_message(req)
             title = (
@@ -233,50 +238,94 @@ class NotificationService:
             )
             subject = f"Urgent {req.blood_group} Blood Needed — {safe_hospital}"
 
-            for donor in donors:
-                try:
-                    user_email = email_by_user_id.get(donor.user_id)
-                    email_ok = False
-                    if user_email:
-                        html_body = NotificationService.build_html_email(
-                            req, donor_name=donor.full_name
-                        )
-                        email_ok = NotificationService.send_email(
-                            to_email=user_email,
-                            subject=subject,
-                            plain_body=plain_message,
-                            html_body=html_body,
-                        )
+            req_snapshot = {
+                "id": req.id,
+                "blood_group": req.blood_group,
+                "urgency": req.urgency,
+                "patient_name": req.patient_name,
+                "patient_age": req.patient_age,
+                "medical_condition": req.medical_condition,
+                "hospital_name": req.hospital_name,
+                "hospital_address": req.hospital_address,
+                "ward_or_cabin": req.ward_or_cabin,
+                "units_needed": req.units_needed,
+                "needed_date": req.needed_date,
+                "contact_person": req.contact_person,
+                "contact_phone": req.contact_phone,
+                "title": title,
+                "plain_message": plain_message,
+                "subject": subject,
+            }
 
-                    notif = DonorNotification(
-                        donor_profile_id=donor.id,
-                        user_id=donor.user_id,
-                        blood_request_id=req.id,
-                        title=title,
-                        blood_group=req.blood_group,
-                        urgency=req.urgency,
-                        patient_name=req.patient_name,
-                        patient_age=req.patient_age,
-                        medical_condition=req.medical_condition,
-                        hospital_name=req.hospital_name,
-                        hospital_address=req.hospital_address,
-                        ward_or_cabin=req.ward_or_cabin,
-                        units_needed=req.units_needed,
-                        needed_date=req.needed_date,
-                        contact_person=req.contact_person,
-                        contact_phone=req.contact_phone,
-                        message=plain_message,
-                        email_sent=email_ok,
-                        is_read=False,
+            for donor in donors:
+                if donor.user_id not in email_by_active_user_id:
+                    continue
+                user_email = email_by_active_user_id.get(donor.user_id)
+                html_body = (
+                    NotificationService.build_html_email(
+                        req, donor_name=donor.full_name
                     )
-                    donor_db.add(notif)
-                    donor_db.commit()
-                except Exception:
-                    donor_db.rollback()
-                    logger.exception(
-                        "Failed to create notification for donor_id=%s", donor.id
-                    )
+                    if user_email
+                    else ""
+                )
+                email_targets.append(
+                    {
+                        "donor_profile_id": donor.id,
+                        "user_id": donor.user_id,
+                        "email": user_email,
+                        "html_body": html_body,
+                    }
+                )
         finally:
             receiver_db.close()
             donor_db.close()
             main_db.close()
+
+        if not req_snapshot or not email_targets:
+            return
+
+        # Perform blocking SMTP calls outside any open DB session/transaction
+        for target in email_targets:
+            email_ok = False
+            if target["email"]:
+                email_ok = NotificationService.send_email(
+                    to_email=target["email"],
+                    subject=req_snapshot["subject"],
+                    plain_body=req_snapshot["plain_message"],
+                    html_body=target["html_body"],
+                )
+            target["email_sent"] = email_ok
+
+        write_donor_db = DonorSessionLocal()
+        try:
+            for target in email_targets:
+                notif = DonorNotification(
+                    donor_profile_id=target["donor_profile_id"],
+                    user_id=target["user_id"],
+                    blood_request_id=req_snapshot["id"],
+                    title=req_snapshot["title"],
+                    blood_group=req_snapshot["blood_group"],
+                    urgency=req_snapshot["urgency"],
+                    patient_name=req_snapshot["patient_name"],
+                    patient_age=req_snapshot["patient_age"],
+                    medical_condition=req_snapshot["medical_condition"],
+                    hospital_name=req_snapshot["hospital_name"],
+                    hospital_address=req_snapshot["hospital_address"],
+                    ward_or_cabin=req_snapshot["ward_or_cabin"],
+                    units_needed=req_snapshot["units_needed"],
+                    needed_date=req_snapshot["needed_date"],
+                    contact_person=req_snapshot["contact_person"],
+                    contact_phone=req_snapshot["contact_phone"],
+                    message=req_snapshot["plain_message"],
+                    email_sent=target["email_sent"],
+                    is_read=False,
+                )
+                write_donor_db.add(notif)
+            write_donor_db.commit()
+        except Exception:
+            write_donor_db.rollback()
+            logger.exception(
+                "Failed to persist donor notifications for request_id=%s", request_id
+            )
+        finally:
+            write_donor_db.close()

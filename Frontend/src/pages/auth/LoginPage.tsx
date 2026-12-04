@@ -3,12 +3,12 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import toast from "react-hot-toast";
-import { FaLock, FaUser, FaHandHoldingHeart } from "react-icons/fa";
-import { useAuth } from "../../context/AuthContext";
+import { AlertCircle, Droplet, Eye, EyeOff, Lock, User } from "lucide-react";
+import { useAuth } from "../../context/useAuth";
+import { getApiErrorMessage } from "../../api/client";
 
 const loginSchema = z.object({
-  username: z.string().min(3, "Username must be at least 3 characters"),
+  username: z.string().trim().min(3, "Enter your username or email"),
   password: z.string().min(1, "Password is required"),
 });
 
@@ -19,6 +19,8 @@ export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [submitting, setSubmitting] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const {
     register,
@@ -30,6 +32,7 @@ export const LoginPage: React.FC = () => {
 
   const onSubmit = async (values: LoginFormValues) => {
     setSubmitting(true);
+    setFormError(null);
     try {
       const user = await login(values);
       const from = (location.state as { from?: { pathname: string } })?.from
@@ -42,90 +45,131 @@ export const LoginPage: React.FC = () => {
         });
       }
     } catch (err: unknown) {
-      const detail =
-        (err as { response?: { data?: { detail?: string } } })?.response?.data
-          ?.detail || "Invalid username or password";
-      toast.error(detail);
+      setFormError(getApiErrorMessage(err, "Invalid username or password"));
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="min-h-[80vh] flex items-center justify-center px-4 py-12 bg-base-200/40">
-      <div className="card w-full max-w-md bg-base-100 shadow-md border border-base-200">
-        <div className="card-body">
-          <div className="text-center mb-4">
-            <FaHandHoldingHeart className="text-4xl text-error mx-auto mb-2" />
-            <h1 className="text-2xl font-bold">Welcome Back</h1>
-            <p className="text-sm text-base-content/70">
-              Sign in to your LifeDrop account
-            </p>
+    <div className="min-h-[80vh] flex items-center justify-center px-4 py-12">
+      <div className="w-full max-w-md surface-card p-6 sm:p-8 space-y-6 animate-page-enter">
+        <div className="space-y-2 text-center">
+          <div className="w-10 h-10 rounded-xl bg-red-600 text-white flex items-center justify-center mx-auto">
+            <Droplet className="w-5 h-5 fill-current" />
           </div>
-
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            <div className="form-control">
-              <label className="label">
-                <span className="label-text font-medium">Username</span>
-              </label>
-              <label className="input input-bordered flex items-center gap-2 w-full">
-                <FaUser className="text-base-content/50" />
-                <input
-                  type="text"
-                  placeholder="Enter your username"
-                  className="grow"
-                  {...register("username")}
-                />
-              </label>
-              {errors.username && (
-                <span className="text-error text-xs mt-1">
-                  {errors.username.message}
-                </span>
-              )}
-            </div>
-
-            <div className="form-control">
-              <div className="flex justify-between items-center mb-1">
-                <span className="label-text font-medium">Password</span>
-                <Link to="/forgot-password" className="text-xs link link-error">
-                  Forgot password?
-                </Link>
-              </div>
-              <label className="input input-bordered flex items-center gap-2 w-full">
-                <FaLock className="text-base-content/50" />
-                <input
-                  type="password"
-                  placeholder="••••••••"
-                  className="grow"
-                  {...register("password")}
-                />
-              </label>
-              {errors.password && (
-                <span className="text-error text-xs mt-1">
-                  {errors.password.message}
-                </span>
-              )}
-            </div>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="btn btn-error text-white w-full mt-2"
-            >
-              {submitting && (
-                <span className="loading loading-spinner loading-sm"></span>
-              )}
-              Login
-            </button>
-          </form>
-
-          <p className="text-center text-sm mt-4 text-base-content/75">
-            Don't have an account?{" "}
-            <Link to="/signup" className="link link-error font-semibold">
-              Sign up now
-            </Link>
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">
+            Sign in to LifeDrop
+          </h1>
+          <p className="text-sm text-zinc-600">
+            Access donor directory, blood requests, and cooldown tracking
           </p>
         </div>
+
+        {formError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-red-800"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+            <span>{formError}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+          <div className="space-y-1">
+            <label
+              htmlFor="login-username"
+              className="text-xs font-medium text-zinc-700"
+            >
+              Username or email
+            </label>
+            <label
+              className={`input input-bordered h-10 flex items-center gap-2 w-full ${errors.username ? "border-red-500" : ""}`}
+            >
+              <User className="w-4 h-4 text-zinc-400 shrink-0" />
+              <input
+                id="login-username"
+                type="text"
+                autoComplete="username"
+                placeholder="Enter username or email"
+                className="grow text-sm"
+                aria-invalid={!!errors.username}
+                {...register("username")}
+              />
+            </label>
+            {errors.username && (
+              <p className="text-xs text-red-600">{errors.username.message}</p>
+            )}
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor="login-password"
+                className="text-xs font-medium text-zinc-700"
+              >
+                Password
+              </label>
+              <Link
+                to="/forgot-password"
+                className="text-xs font-medium text-red-700 hover:text-red-800"
+              >
+                Forgot password?
+              </Link>
+            </div>
+            <label
+              className={`input input-bordered h-10 flex items-center gap-2 w-full ${errors.password ? "border-red-500" : ""}`}
+            >
+              <Lock className="w-4 h-4 text-zinc-400 shrink-0" />
+              <input
+                id="login-password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                placeholder="Enter your password"
+                className="grow text-sm"
+                aria-invalid={!!errors.password}
+                {...register("password")}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className="text-zinc-400 hover:text-zinc-700 p-1 cursor-pointer"
+              >
+                {showPassword ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
+            </label>
+            {errors.password && (
+              <p className="text-xs text-red-600">{errors.password.message}</p>
+            )}
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="btn h-10 w-full bg-red-600 hover:bg-red-700 text-white border-0 text-sm"
+          >
+            {submitting && (
+              <span className="loading loading-spinner loading-xs" />
+            )}
+            Sign in
+          </button>
+        </form>
+
+        <p className="text-center text-sm text-zinc-600 pt-2 border-t border-zinc-100">
+          New to LifeDrop?{" "}
+          <Link
+            to="/signup"
+            className="font-medium text-red-700 hover:text-red-800"
+          >
+            Create an account
+          </Link>
+        </p>
       </div>
     </div>
   );

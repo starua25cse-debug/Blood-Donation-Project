@@ -1,6 +1,8 @@
 from datetime import UTC, datetime
+from typing import Optional
 from fastapi import HTTPException, status
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.donor_profile import DonorApplication, DonorProfile
@@ -106,26 +108,53 @@ class DonorService:
                 detail=f"Application is already {application.status}.",
             )
 
+        clean_note = review.admin_note.strip() if review.admin_note else None
+        if review.decision == "rejected" and not clean_note:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Rejection reason (admin_note) is required when rejecting an application.",
+            )
+
+        prev_status = application.status
+        prev_note = application.admin_note
+        prev_reviewer = application.reviewed_by_admin_id
+        prev_reviewed_at = application.reviewed_at
+
         application.status = review.decision
-        application.admin_note = (
-            review.admin_note.strip() if review.admin_note else None
-        )
+        application.admin_note = clean_note
         application.reviewed_by_admin_id = admin_user.id
         application.reviewed_at = datetime.now(UTC)
 
+        main_user = (
+            db.query(User).filter(User.id == application.user_id).first()
+            if db is not None
+            else None
+        )
+        created_profile = False
+        profile: DonorProfile | None = None
+
         if review.decision == "approved":
+            eligibility = DonationRecordService.get_next_donation_info(
+                application.last_donation_date
+            )
+            effective_available = bool(eligibility["can_donate_now"])
+
             profile = (
                 donor_db.query(DonorProfile)
                 .filter(DonorProfile.user_id == application.user_id)
                 .first()
             )
             if not profile:
+                created_profile = True
                 profile = DonorProfile(
                     user_id=application.user_id,
-                    username=application.username,
+                    username=main_user.username if main_user else application.username,
                     full_name=application.full_name,
                     blood_group=application.blood_group,
                 )
+            elif main_user is not None:
+                profile.username = main_user.username
+
             profile.full_name = application.full_name
             profile.blood_group = application.blood_group
             profile.mobile_number = application.mobile_number
@@ -138,21 +167,59 @@ class DonorService:
             profile.present_address = application.present_address
             profile.permanent_address = application.permanent_address
             profile.last_donation_date = application.last_donation_date
-            profile.is_available = True
+            profile.is_available = effective_available
             profile.is_verified = True
             donor_db.add(profile)
 
-            if db is not None:
-                main_user = (
-                    db.query(User).filter(User.id == application.user_id).first()
-                )
-                if main_user:
-                    main_user.is_verified = True
-                    db.add(main_user)
-                    db.commit()
+            if main_user is not None:
+                main_user.is_verified = True
+                main_user.is_available = effective_available
+                if application.last_donation_date is not None and (
+                    main_user.last_donation_date is None
+                    or application.last_donation_date >= main_user.last_donation_date
+                ):
+                    main_user.last_donation_date = application.last_donation_date
+                db.add(main_user)
 
         donor_db.add(application)
-        donor_db.commit()
+        try:
+            donor_db.flush()
+            if db is not None and review.decision == "approved" and main_user is not None:
+                db.flush()
+            donor_db.commit()
+        except IntegrityError:
+            donor_db.rollback()
+            if db is not None:
+                db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Donor profile conflicts with an existing username or record.",
+            )
+        except Exception:
+            donor_db.rollback()
+            if db is not None:
+                db.rollback()
+            raise
+
+        if db is not None and review.decision == "approved" and main_user is not None:
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+                # Compensate donor_db if main DB commit fails after donor_db committed
+                application.status = prev_status
+                application.admin_note = prev_note
+                application.reviewed_by_admin_id = prev_reviewer
+                application.reviewed_at = prev_reviewed_at
+                donor_db.add(application)
+                if created_profile and profile is not None:
+                    donor_db.delete(profile)
+                elif profile is not None:
+                    profile.is_verified = False
+                    donor_db.add(profile)
+                donor_db.commit()
+                raise
+
         donor_db.refresh(application)
         return application
 
@@ -161,6 +228,7 @@ class DonorService:
         donor_db: Session,
         current_user: User,
         payload: DonorSelfUpdate,
+        db: Optional[Session] = None,
     ) -> dict:
         profile = DonorService.get_verified_donor_profile(donor_db, current_user.id)
         if not profile:
@@ -170,6 +238,21 @@ class DonorService:
             )
 
         updates = payload.model_dump(exclude_unset=True)
+        if updates.get("is_available") is True:
+            effective_last_date = profile.last_donation_date or current_user.last_donation_date
+            info = DonationRecordService.get_next_donation_info(effective_last_date)
+            if not info["can_donate_now"]:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        "Cannot set availability to true while in the cooldown period. "
+                        f"Eligible on {info['next_eligible_date']}."
+                    ),
+                )
+
+        prev_profile_snapshot = {
+            field: getattr(profile, field) for field in updates if hasattr(profile, field)
+        }
         for field, value in updates.items():
             if value is None and field not in NULLABLE_DONOR_FIELDS:
                 continue
@@ -177,8 +260,42 @@ class DonorService:
                 value = value.strip()
             setattr(profile, field, value)
 
+        user_changed = False
+        if db is not None:
+            if "is_available" in updates and updates["is_available"] is not None:
+                current_user.is_available = updates["is_available"]
+                user_changed = True
+            if "present_address" in updates and updates["present_address"]:
+                current_user.present_address = profile.present_address
+                user_changed = True
+            if "permanent_address" in updates and updates["permanent_address"]:
+                current_user.permanent_address = profile.permanent_address
+                user_changed = True
+
         donor_db.add(profile)
-        donor_db.commit()
+        try:
+            donor_db.flush()
+            if db is not None and user_changed:
+                db.add(current_user)
+                db.flush()
+            donor_db.commit()
+        except Exception:
+            donor_db.rollback()
+            if db is not None:
+                db.rollback()
+            raise
+
+        if db is not None and user_changed:
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+                for field, prev_val in prev_profile_snapshot.items():
+                    setattr(profile, field, prev_val)
+                donor_db.add(profile)
+                donor_db.commit()
+                raise
+
         donor_db.refresh(profile)
 
         info = DonationRecordService.get_next_donation_info(profile.last_donation_date)
@@ -231,9 +348,11 @@ class DonorService:
         sort_order: str = "asc",
         limit: int = 20,
         offset: int = 0,
+        db: Session | None = None,
     ) -> dict:
         query = donor_db.query(DonorProfile).filter(
             DonorProfile.is_verified.is_(True),
+            DonorProfile.is_available.is_(True),
         )
 
         if search and search.strip():
@@ -244,7 +363,11 @@ class DonorService:
                 DonorProfile.username.ilike(pattern),
                 DonorProfile.education_institution.ilike(pattern),
             ]
-            if term.isdigit() and 1 <= int(term) <= 9223372036854775807:
+            if (
+                term.isascii()
+                and term.isdigit()
+                and 1 <= int(term) <= 9223372036854775807
+            ):
                 search_conditions.append(DonorProfile.id == int(term))
                 search_conditions.append(DonorProfile.user_id == int(term))
             query = query.filter(or_(*search_conditions))
@@ -274,31 +397,30 @@ class DonorService:
             DonorProfile.id.asc(),
         ).all()
 
+        active_user_ids: set[int] | None = None
+        if db is not None and profiles:
+            candidate_ids = [p.user_id for p in profiles]
+            active_rows = (
+                db.query(User.id)
+                .filter(User.id.in_(candidate_ids), User.is_active.is_(True))
+                .all()
+            )
+            active_user_ids = {uid for (uid,) in active_rows}
+
         items: list[EmergencyDonorItem] = []
         total_donations_map: dict[int, int] = {}
-        reactivated = False
         for p in profiles:
-            info = DonationRecordService.get_next_donation_info(p.last_donation_date)
-            if (
-                not p.is_available
-                and p.last_donation_date is not None
-                and info["can_donate_now"]
-            ):
-                p.is_available = True
-                donor_db.add(p)
-                reactivated = True
-
-            if not p.is_available:
+            if active_user_ids is not None and p.user_id not in active_user_ids:
                 continue
+
+            info = DonationRecordService.get_next_donation_info(p.last_donation_date)
             if only_eligible_now and not info["can_donate_now"]:
                 continue
 
             mobile = DonorService._clean_phone(p.mobile_number)
             phone = DonorService._clean_phone(p.phone_number)
             primary_contact = mobile or phone
-            total_donations_map[p.donor_id if hasattr(p, "donor_id") else p.id] = (
-                p.total_donations or 0
-            )
+            total_donations_map[p.id] = p.total_donations or 0
 
             items.append(
                 EmergencyDonorItem(
@@ -321,9 +443,6 @@ class DonorService:
                 )
             )
 
-        if reactivated:
-            donor_db.commit()
-
         reverse = sort_order.strip().lower() == "desc"
         normalized_sort = sort_by.strip().lower()
         if normalized_sort == "full_name":
@@ -334,7 +453,7 @@ class DonorService:
                 reverse=reverse,
             )
         elif normalized_sort == "newest":
-            items.sort(key=lambda x: x.donor_id, reverse=True)
+            items.sort(key=lambda x: x.donor_id, reverse=reverse)
         else:
             items.sort(
                 key=lambda x: (not x.can_donate_now, x.days_remaining, x.donor_id),

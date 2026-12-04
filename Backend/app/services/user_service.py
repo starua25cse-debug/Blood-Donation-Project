@@ -1,10 +1,12 @@
 from typing import Optional
 from fastapi import HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.user import User
 from app.schemas.user import UserProfileUpdate
 from app.services.db_sync_service import DatabaseSyncService
+from app.services.donation_record_service import DonationRecordService
 
 
 class UserService:
@@ -13,7 +15,6 @@ class UserService:
         db: Session,
         target_user: User,
         payload: UserProfileUpdate,
-        admin_db: Optional[Session] = None,
         donor_db: Optional[Session] = None,
         receiver_db: Optional[Session] = None,
     ) -> User:
@@ -57,18 +58,38 @@ class UserService:
                 )
             updates["blood_group"] = new_bg
 
+        if updates.get("is_available") is True:
+            info = DonationRecordService.get_next_donation_info(
+                target_user.last_donation_date
+            )
+            if not info["can_donate_now"]:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        "Cannot set availability to true while in the cooldown period. "
+                        f"Eligible on {info['next_eligible_date']}."
+                    ),
+                )
+
         for field, value in updates.items():
             if isinstance(value, str) and field != "blood_group":
                 value = value.strip()
             setattr(target_user, field, value)
 
         db.add(target_user)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Username or phone already registered",
+            )
         db.refresh(target_user)
 
         DatabaseSyncService.sync_user_profile(
             user=target_user,
-            admin_db=admin_db,
+            db=db,
             donor_db=donor_db,
             receiver_db=receiver_db,
         )
@@ -79,7 +100,6 @@ class UserService:
         db: Session,
         user_id: int,
         admin_user: User,
-        admin_db: Optional[Session] = None,
         donor_db: Optional[Session] = None,
         receiver_db: Optional[Session] = None,
     ) -> dict:
@@ -101,7 +121,7 @@ class UserService:
 
         DatabaseSyncService.cleanup_deleted_user(
             user_id=user_id,
-            admin_db=admin_db,
+            db=db,
             donor_db=donor_db,
             receiver_db=receiver_db,
         )

@@ -1,6 +1,8 @@
-from datetime import date, datetime
+from datetime import date
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.core.time_utils import UtcDatetime, dhaka_today
 
 BloodGroupType = Literal["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]
 
@@ -19,6 +21,27 @@ class DonorApplicationCreate(BaseModel):
     permanent_address: str = Field(..., min_length=2, max_length=255)
     last_donation_date: date | None = None
 
+    @field_validator(
+        "full_name",
+        "mobile_number",
+        "nid_number",
+        "education_institution",
+        "present_address",
+        "permanent_address",
+        mode="before",
+    )
+    @classmethod
+    def strip_required_text(cls, v: object) -> object:
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("phone_number", "medical_notes", mode="before")
+    @classmethod
+    def strip_optional_nullable_text(cls, v: object) -> object:
+        if isinstance(v, str):
+            cleaned = v.strip()
+            return cleaned or None
+        return v
+
     @field_validator("blood_group", mode="before")
     @classmethod
     def normalize_blood_group(cls, v: str) -> str:
@@ -27,7 +50,7 @@ class DonorApplicationCreate(BaseModel):
     @field_validator("last_donation_date")
     @classmethod
     def validate_last_donation_date(cls, v: date | None) -> date | None:
-        if v is not None and v > date.today():
+        if v is not None and v > dhaka_today():
             raise ValueError("last_donation_date cannot be in the future")
         return v
 
@@ -51,8 +74,8 @@ class DonorApplicationResponse(BaseModel):
     status: str
     admin_note: str | None
     reviewed_by_admin_id: int | None
-    created_at: datetime
-    reviewed_at: datetime | None
+    created_at: UtcDatetime
+    reviewed_at: UtcDatetime | None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -83,8 +106,8 @@ class DonorApplicationAdminResponse(BaseModel):
     status: str
     admin_note: str | None
     reviewed_by_admin_id: int | None
-    created_at: datetime
-    reviewed_at: datetime | None
+    created_at: UtcDatetime
+    reviewed_at: UtcDatetime | None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -93,18 +116,47 @@ class DonorApplicationReview(BaseModel):
     decision: Literal["approved", "rejected"]
     admin_note: str | None = Field(None, max_length=500)
 
+    @model_validator(mode="after")
+    def validate_rejection_reason(self) -> "DonorApplicationReview":
+        if self.decision == "rejected" and (
+            not self.admin_note or not self.admin_note.strip()
+        ):
+            raise ValueError(
+                "Rejection reason (admin_note) is required when rejecting."
+            )
+        return self
+
 
 class DonorSelfUpdate(BaseModel):
     full_name: str | None = Field(None, min_length=2, max_length=150)
     mobile_number: str | None = Field(None, min_length=6, max_length=30)
     phone_number: str | None = Field(None, max_length=30)
-    nid_number: str | None = Field(None, min_length=5, max_length=50)
     education_institution: str | None = Field(None, min_length=2, max_length=200)
     present_address: str | None = Field(None, min_length=2, max_length=255)
     permanent_address: str | None = Field(None, min_length=2, max_length=255)
     weight_kg: float | None = Field(None, ge=30, le=250)
     medical_notes: str | None = Field(None, max_length=1000)
     is_available: bool | None = None
+
+    @field_validator(
+        "full_name",
+        "mobile_number",
+        "education_institution",
+        "present_address",
+        "permanent_address",
+        mode="before",
+    )
+    @classmethod
+    def strip_min_length_text(cls, v: object) -> object:
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("phone_number", "medical_notes", mode="before")
+    @classmethod
+    def strip_optional_nullable_text(cls, v: object) -> object:
+        if isinstance(v, str):
+            cleaned = v.strip()
+            return cleaned or None
+        return v
 
 
 class EmergencyDonorItem(BaseModel):
@@ -160,5 +212,5 @@ class DonorNotificationResponse(BaseModel):
     message: str
     email_sent: bool
     is_read: bool
-    read_at: datetime | None = None
-    created_at: datetime
+    read_at: UtcDatetime | None = None
+    created_at: UtcDatetime
