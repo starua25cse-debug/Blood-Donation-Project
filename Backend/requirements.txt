@@ -8,3 +8,5 @@ email-validator
 slowapi
 pytest
 httpxpython-multipart
+
+python-multipart
