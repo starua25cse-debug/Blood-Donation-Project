@@ -7,4 +7,4 @@ passlib[bcrypt]
 email-validator
 slowapi
 pytest
-httpx
+httpxpython-multipart
