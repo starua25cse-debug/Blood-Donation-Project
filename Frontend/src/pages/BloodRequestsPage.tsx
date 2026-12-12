@@ -69,13 +69,18 @@ function getRelativeDateBadge(
   if (status !== "open") return null;
   const parts = neededDate.split("-").map(Number);
   const todayParts = todayStr.split("-").map(Number);
-  if (parts.length !== 3 || todayParts.length !== 3) return null;
+  if (
+    parts.length !== 3 ||
+    todayParts.length !== 3 ||
+    parts.some(Number.isNaN) ||
+    todayParts.some(Number.isNaN)
+  ) {
+    return null;
+  }
 
-  const target = new Date(parts[0], parts[1] - 1, parts[2]);
-  const today = new Date(todayParts[0], todayParts[1] - 1, todayParts[2]);
-  const diffDays = Math.round(
-    (target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24),
-  );
+  const targetMs = Date.UTC(parts[0], parts[1] - 1, parts[2]);
+  const todayMs = Date.UTC(todayParts[0], todayParts[1] - 1, todayParts[2]);
+  const diffDays = Math.round((targetMs - todayMs) / (1000 * 60 * 60 * 24));
 
   if (diffDays < 0) {
     return {

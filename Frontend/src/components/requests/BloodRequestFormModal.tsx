@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
@@ -255,13 +256,13 @@ export const BloodRequestFormModal: React.FC<BloodRequestFormModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !isSubmitting) onClose();
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, isSubmitting, onClose]);
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === "undefined") return null;
 
   const inputClass = (hasError?: boolean) =>
     `w-full h-10 px-3.5 rounded-xl border bg-white text-sm text-zinc-900 placeholder:text-zinc-400 outline-none transition-all duration-200 ${
@@ -271,6 +272,7 @@ export const BloodRequestFormModal: React.FC<BloodRequestFormModalProps> = ({
     }`;
 
   const onValid = async (values: FormValues) => {
+    if (isSubmitting) return;
     await onSubmitForm({
       ...values,
       condition_details: values.condition_details || null,
@@ -281,7 +283,7 @@ export const BloodRequestFormModal: React.FC<BloodRequestFormModalProps> = ({
     });
   };
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
@@ -290,7 +292,7 @@ export const BloodRequestFormModal: React.FC<BloodRequestFormModalProps> = ({
     >
       <div
         className="fixed inset-0 bg-zinc-950/40 backdrop-blur-[2px] animate-backdrop-enter"
-        onClick={onClose}
+        onClick={isSubmitting ? undefined : onClose}
       />
       <div className="relative z-10 w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-white border border-zinc-200/90 rounded-2xl shadow-2xl animate-modal-enter">
         <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-md px-6 py-4 border-b border-zinc-200/80 flex items-center justify-between">
@@ -314,8 +316,9 @@ export const BloodRequestFormModal: React.FC<BloodRequestFormModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            disabled={isSubmitting}
             aria-label="Close modal"
-            className="p-1.5 rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 active:scale-95 transition-all cursor-pointer"
+            className="p-1.5 rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition-all cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -590,7 +593,8 @@ export const BloodRequestFormModal: React.FC<BloodRequestFormModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="btn btn-sm h-9 px-4 rounded-xl bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-50 hover:border-zinc-300 active:scale-95 transition-all cursor-pointer"
+              disabled={isSubmitting}
+              className="btn btn-sm h-9 px-4 rounded-xl bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-50 hover:border-zinc-300 disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 transition-all cursor-pointer"
             >
               Cancel
             </button>
@@ -607,6 +611,7 @@ export const BloodRequestFormModal: React.FC<BloodRequestFormModalProps> = ({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };

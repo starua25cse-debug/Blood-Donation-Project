@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import {
   ArrowRight,
@@ -593,80 +594,84 @@ export const AboutPage: React.FC = () => {
       </section>
 
       {/* Smooth Lightbox Preview Modal */}
-      {activeLightboxPhoto && lightboxIndex !== null && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label={activeLightboxPhoto.title}
-        >
+      {activeLightboxPhoto &&
+        lightboxIndex !== null &&
+        typeof document !== "undefined" &&
+        createPortal(
           <div
-            className="fixed inset-0 bg-zinc-950/75 backdrop-blur-xs animate-backdrop-enter"
-            onClick={() => setLightboxIndex(null)}
-          />
-          <div className="relative z-10 w-full max-w-4xl rounded-3xl overflow-hidden bg-zinc-900 border border-zinc-800 shadow-2xl animate-modal-enter">
-            <button
-              type="button"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={activeLightboxPhoto.title}
+          >
+            <div
+              className="fixed inset-0 bg-zinc-950/75 backdrop-blur-xs animate-backdrop-enter"
               onClick={() => setLightboxIndex(null)}
-              aria-label="Close preview"
-              className="absolute top-4 right-4 z-20 w-9 h-9 rounded-full bg-zinc-950/70 hover:bg-zinc-950 text-white flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-
-            <div className="relative aspect-16/10 bg-zinc-950">
-              <SafePhoto
-                key={activeLightboxPhoto.id}
-                src={activeLightboxPhoto.src}
-                alt={activeLightboxPhoto.title}
-                className="w-full h-full object-cover animate-page-enter"
-              />
+            />
+            <div className="relative z-10 w-full max-w-4xl rounded-3xl overflow-hidden bg-zinc-900 border border-zinc-800 shadow-2xl animate-modal-enter">
               <button
                 type="button"
-                onClick={() =>
-                  setLightboxIndex(
-                    (lightboxIndex - 1 + GALLERY_ITEMS.length) %
-                      GALLERY_ITEMS.length,
-                  )
-                }
-                aria-label="Previous image"
-                className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-zinc-950/65 hover:bg-zinc-950 text-white flex items-center justify-center transition-colors cursor-pointer"
+                onClick={() => setLightboxIndex(null)}
+                aria-label="Close preview"
+                className="absolute top-4 right-4 z-20 w-9 h-9 rounded-full bg-zinc-950/70 hover:bg-zinc-950 text-white flex items-center justify-center transition-colors cursor-pointer"
               >
-                <ChevronLeft className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setLightboxIndex((lightboxIndex + 1) % GALLERY_ITEMS.length)
-                }
-                aria-label="Next image"
-                className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-zinc-950/65 hover:bg-zinc-950 text-white flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <ChevronRight className="w-5 h-5" />
-              </button>
-            </div>
 
-            <div className="p-5 sm:p-6 bg-zinc-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2 text-xs text-red-400 font-medium">
-                  <span>{activeLightboxPhoto.tag}</span>
-                  <span>·</span>
-                  <span>{activeLightboxPhoto.location}</span>
-                </div>
-                <h3 className="text-lg font-semibold mt-0.5">
-                  {activeLightboxPhoto.title}
-                </h3>
-                <p className="text-xs sm:text-sm text-zinc-300 mt-0.5">
-                  {activeLightboxPhoto.subtitle}
-                </p>
+              <div className="relative aspect-16/10 bg-zinc-950">
+                <SafePhoto
+                  key={activeLightboxPhoto.id}
+                  src={activeLightboxPhoto.src}
+                  alt={activeLightboxPhoto.title}
+                  className="w-full h-full object-cover animate-page-enter"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxIndex(
+                      (lightboxIndex - 1 + GALLERY_ITEMS.length) %
+                        GALLERY_ITEMS.length,
+                    )
+                  }
+                  aria-label="Previous image"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-zinc-950/65 hover:bg-zinc-950 text-white flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxIndex((lightboxIndex + 1) % GALLERY_ITEMS.length)
+                  }
+                  aria-label="Next image"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-zinc-950/65 hover:bg-zinc-950 text-white flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
               </div>
-              <span className="font-mono-num text-xs text-zinc-400 shrink-0">
-                {lightboxIndex + 1} / {GALLERY_ITEMS.length}
-              </span>
+
+              <div className="p-5 sm:p-6 bg-zinc-900 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 text-xs text-red-400 font-medium">
+                    <span>{activeLightboxPhoto.tag}</span>
+                    <span>·</span>
+                    <span>{activeLightboxPhoto.location}</span>
+                  </div>
+                  <h3 className="text-lg font-semibold mt-0.5">
+                    {activeLightboxPhoto.title}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-zinc-300 mt-0.5">
+                    {activeLightboxPhoto.subtitle}
+                  </p>
+                </div>
+                <span className="font-mono-num text-xs text-zinc-400 shrink-0">
+                  {lightboxIndex + 1} / {GALLERY_ITEMS.length}
+                </span>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

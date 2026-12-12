@@ -148,23 +148,38 @@ export const UserDashboardPage: React.FC = () => {
     onError: (err) => toast.error(getApiErrorMessage(err, "Delete failed")),
   });
 
-  const markSingleRead = async (id: number) => {
-    try {
-      await apiClient.patch(`/donors/notifications/${id}/read`);
+  const markSingleReadMutation = useMutation({
+    mutationFn: (id: number) => apiClient.patch(`/donors/notifications/${id}/read`),
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["donor-notifications"] });
-    } catch (err) {
+    },
+    onError: (err) => {
       toast.error(getApiErrorMessage(err, "Could not update alert status"));
-    }
-  };
+    },
+  });
 
-  const markAllRead = async () => {
-    try {
-      await apiClient.patch("/donors/notifications/read-all");
+  const markAllReadMutation = useMutation({
+    mutationFn: () => apiClient.patch("/donors/notifications/read-all"),
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["donor-notifications"] });
       toast.success("All alerts marked as read");
-    } catch (err) {
+    },
+    onError: (err) => {
       toast.error(getApiErrorMessage(err, "Failed to update notifications"));
-    }
+    },
+  });
+
+  const isNotifUpdating =
+    markSingleReadMutation.isPending || markAllReadMutation.isPending;
+
+  const markSingleRead = (id: number) => {
+    if (isNotifUpdating) return;
+    markSingleReadMutation.mutate(id);
+  };
+
+  const markAllRead = () => {
+    if (isNotifUpdating) return;
+    markAllReadMutation.mutate();
   };
 
   return (
@@ -547,8 +562,9 @@ export const UserDashboardPage: React.FC = () => {
           {unreadCount > 0 && (
             <button
               type="button"
+              disabled={isNotifUpdating}
               onClick={markAllRead}
-              className="text-xs font-medium text-red-700 hover:text-red-800 cursor-pointer"
+              className="text-xs font-medium text-red-700 hover:text-red-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               Mark all read
             </button>
@@ -592,7 +608,9 @@ export const UserDashboardPage: React.FC = () => {
                       {n.message}
                     </p>
                     <p className="font-mono-num text-[11px] text-zinc-400">
-                      {new Date(n.created_at).toLocaleString()}
+                      {new Date(n.created_at).toLocaleString(undefined, {
+                        timeZone: "Asia/Dhaka",
+                      })}
                     </p>
                   </div>
                   {!n.is_read && (

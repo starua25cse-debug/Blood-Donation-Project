@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import { Check, HandHeart, Phone, X } from "lucide-react";
@@ -32,16 +33,26 @@ export const PledgeSubmitModal: React.FC<PledgeSubmitModalProps> = ({
     setMessage("Available to donate blood for this patient.");
   }, [request?.id]);
 
-  if (!request) return null;
+  useEffect(() => {
+    if (!request) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isSubmitting) onClose();
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [request, isSubmitting, onClose]);
+
+  if (!request || typeof document === "undefined") return null;
 
   const maxUnits = Math.min(5, Math.max(1, request.units_needed));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     onSubmit({ units_pledged: units, message: message.trim() });
   };
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
@@ -50,7 +61,7 @@ export const PledgeSubmitModal: React.FC<PledgeSubmitModalProps> = ({
     >
       <div
         className="fixed inset-0 bg-zinc-950/40 backdrop-blur-[1px] animate-backdrop-enter"
-        onClick={onClose}
+        onClick={isSubmitting ? undefined : onClose}
       />
       <div className="relative z-10 w-full max-w-md bg-white border border-zinc-200 rounded-2xl shadow-xl p-6 animate-modal-enter">
         <div className="flex items-start justify-between gap-3 mb-4">
@@ -74,8 +85,9 @@ export const PledgeSubmitModal: React.FC<PledgeSubmitModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            disabled={isSubmitting}
             aria-label="Close modal"
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -136,7 +148,8 @@ export const PledgeSubmitModal: React.FC<PledgeSubmitModalProps> = ({
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
 
@@ -198,9 +211,20 @@ export const RequestPledgesModal: React.FC<RequestPledgesModalProps> = ({
     },
   });
 
-  if (!request) return null;
+  const isUpdating = updateStatusMutation.isPending;
 
-  return (
+  useEffect(() => {
+    if (!request) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isUpdating) onClose();
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [request, isUpdating, onClose]);
+
+  if (!request || typeof document === "undefined") return null;
+
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
@@ -209,7 +233,7 @@ export const RequestPledgesModal: React.FC<RequestPledgesModalProps> = ({
     >
       <div
         className="fixed inset-0 bg-zinc-950/40 backdrop-blur-[1px] animate-backdrop-enter"
-        onClick={onClose}
+        onClick={isUpdating ? undefined : onClose}
       />
       <div className="relative z-10 w-full max-w-xl max-h-[85vh] overflow-y-auto bg-white border border-zinc-200 rounded-2xl shadow-xl p-6 animate-modal-enter">
         <div className="flex items-start justify-between gap-3 pb-4 border-b border-zinc-200">
@@ -227,8 +251,9 @@ export const RequestPledgesModal: React.FC<RequestPledgesModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            disabled={isUpdating}
             aria-label="Close modal"
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -264,7 +289,10 @@ export const RequestPledgesModal: React.FC<RequestPledgesModalProps> = ({
                         </p>
                         <p className="text-xs text-zinc-500 font-mono-num">
                           {pledge.units_pledged} unit(s) ·{" "}
-                          {new Date(pledge.created_at).toLocaleDateString()}
+                          {new Date(pledge.created_at).toLocaleDateString(
+                            undefined,
+                            { timeZone: "Asia/Dhaka" },
+                          )}
                         </p>
                       </div>
                     </div>
@@ -345,6 +373,7 @@ export const RequestPledgesModal: React.FC<RequestPledgesModalProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };

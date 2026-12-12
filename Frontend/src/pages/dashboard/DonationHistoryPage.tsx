@@ -214,7 +214,10 @@ export const DonationHistoryPage: React.FC = () => {
         ) : null}
 
         <form
-          onSubmit={handleSubmit((vals) => addMutation.mutate(vals))}
+          onSubmit={handleSubmit((vals) => {
+            if (!canLogDonation || addMutation.isPending) return;
+            addMutation.mutate(vals);
+          })}
           className="grid grid-cols-1 md:grid-cols-3 gap-4"
         >
           <div className="space-y-1.5">

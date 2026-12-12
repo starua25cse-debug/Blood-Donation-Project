@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, NavLink, useNavigate } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
@@ -344,7 +345,9 @@ export const Navbar: React.FC = () => {
                                 <span className="font-mono-num text-[10px] text-zinc-400 shrink-0">
                                   {new Date(
                                     notif.created_at,
-                                  ).toLocaleDateString()}
+                                  ).toLocaleDateString(undefined, {
+                                    timeZone: "Asia/Dhaka",
+                                  })}
                                 </span>
                               </div>
 
@@ -507,153 +510,178 @@ export const Navbar: React.FC = () => {
       </header>
 
       {/* Mobile Drawer */}
-      <div
-        className={`fixed inset-0 z-50 lg:hidden transition-visibility duration-300 ${
-          mobileOpen
-            ? "visible pointer-events-auto"
-            : "invisible pointer-events-none"
-        }`}
-        role="dialog"
-        aria-modal="true"
-        aria-hidden={!mobileOpen}
-      >
-        <div
-          className={`fixed inset-0 bg-zinc-950/40 backdrop-blur-[2px] transition-opacity duration-300 ease-out ${
-            mobileOpen ? "opacity-100" : "opacity-0"
-          }`}
-          onClick={() => setMobileOpen(false)}
-        />
+      {typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className={`fixed inset-0 z-50 lg:hidden transition-visibility duration-300 ${
+              mobileOpen
+                ? "visible pointer-events-auto"
+                : "invisible pointer-events-none"
+            }`}
+            role="dialog"
+            aria-modal="true"
+            aria-hidden={!mobileOpen}
+          >
+            <div
+              className={`fixed inset-0 bg-zinc-950/40 backdrop-blur-[2px] transition-opacity duration-300 ease-out ${
+                mobileOpen ? "opacity-100" : "opacity-0"
+              }`}
+              onClick={() => setMobileOpen(false)}
+            />
 
-        <aside
-          className={`fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-white border-r border-zinc-200 shadow-2xl flex flex-col justify-between p-4 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
-            mobileOpen ? "translate-x-0" : "-translate-x-full"
-          }`}
-        >
-          <div className="space-y-4 overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-zinc-100">
-              <Link
-                to="/"
-                onClick={closeMenus}
-                className="inline-flex items-center gap-2 text-zinc-900 font-semibold"
-              >
-                <span className="w-7 h-7 rounded-lg bg-red-600 text-white flex items-center justify-center">
-                  <Droplet className="w-3.5 h-3.5 fill-current" />
-                </span>
-                LifeDrop
-              </Link>
-              <button
-                type="button"
-                onClick={() => setMobileOpen(false)}
-                aria-label="Close navigation menu"
-                className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 active:scale-95 transition-all cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <nav className="space-y-1" onClick={closeMenus}>
-              <NavLink to="/" end className={mobileNavClass}>
-                Overview
-              </NavLink>
-              <NavLink to="/requests" className={mobileNavClass}>
-                Blood Requests
-              </NavLink>
-              <NavLink to="/donors" className={mobileNavClass}>
-                Emergency Donors
-              </NavLink>
-              <NavLink to="/about" className={mobileNavClass}>
-                About Us
-              </NavLink>
-              {isAuthenticated && (
-                <>
-                  <div className="pt-3 pb-1 px-3 text-xs font-medium text-zinc-400">
-                    Workspace
-                  </div>
-                  <NavLink to="/dashboard" end className={mobileNavClass}>
-                    <LayoutDashboard className="w-4 h-4" strokeWidth={1.75} />
-                    Overview & Requests
-                  </NavLink>
-                  <NavLink
-                    to="/dashboard/donor-apply"
-                    className={mobileNavClass}
+            <aside
+              className={`fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-white border-r border-zinc-200 shadow-2xl flex flex-col justify-between p-4 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
+                mobileOpen ? "translate-x-0" : "-translate-x-full"
+              }`}
+            >
+              <div className="space-y-4 overflow-y-auto">
+                <div className="flex items-center justify-between pb-3 border-b border-zinc-100">
+                  <Link
+                    to="/"
+                    onClick={closeMenus}
+                    className="inline-flex items-center gap-2 text-zinc-900 font-semibold"
                   >
-                    <UserCheck className="w-4 h-4" strokeWidth={1.75} />
-                    Donor Verification
-                  </NavLink>
-                  <NavLink to="/dashboard/donations" className={mobileNavClass}>
-                    <History className="w-4 h-4" strokeWidth={1.75} />
-                    Donation History
-                  </NavLink>
-                  <NavLink to="/dashboard/profile" className={mobileNavClass}>
-                    <Settings className="w-4 h-4" strokeWidth={1.75} />
-                    Profile Settings
-                  </NavLink>
-                </>
-              )}
-              {isAdmin && (
-                <>
-                  <div className="pt-3 pb-1 px-3 text-xs font-medium text-zinc-400">
-                    Administration
-                  </div>
-                  <NavLink to="/admin" end className={mobileNavClass}>
-                    <ShieldCheck className="w-4 h-4" strokeWidth={1.75} />
-                    Admin Overview
-                  </NavLink>
-                  <NavLink to="/admin/applications" className={mobileNavClass}>
-                    <ClipboardCheck className="w-4 h-4" strokeWidth={1.75} />
-                    <span className="flex-1">Applications</span>
-                    {pendingAppsCount > 0 && (
-                      <span className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-red-600 text-white leading-none">
-                        {pendingAppsCount}
-                      </span>
-                    )}
-                  </NavLink>
-                  <NavLink to="/admin/users" className={mobileNavClass}>
-                    <Users className="w-4 h-4" strokeWidth={1.75} />
-                    Users & Records
-                  </NavLink>
-                  <NavLink to="/admin/donors" className={mobileNavClass}>
-                    <HeartHandshake className="w-4 h-4" strokeWidth={1.75} />
-                    Verified Donors
-                  </NavLink>
-                  <NavLink to="/admin/audit-logs" className={mobileNavClass}>
-                    <FileClock className="w-4 h-4" strokeWidth={1.75} />
-                    Audit Logs
-                  </NavLink>
-                </>
-              )}
-            </nav>
-          </div>
+                    <span className="w-7 h-7 rounded-lg bg-red-600 text-white flex items-center justify-center">
+                      <Droplet className="w-3.5 h-3.5 fill-current" />
+                    </span>
+                    LifeDrop
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setMobileOpen(false)}
+                    aria-label="Close navigation menu"
+                    className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 active:scale-95 transition-all cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
 
-          <div className="pt-4 border-t border-zinc-100">
-            {!isAuthenticated ? (
-              <div className="grid grid-cols-2 gap-2" onClick={closeMenus}>
-                <Link
-                  to="/login"
-                  className="btn btn-sm h-9 bg-white border border-zinc-200 text-zinc-700"
-                >
-                  Sign in
-                </Link>
-                <Link
-                  to="/signup"
-                  className="btn btn-sm h-9 bg-red-600 text-white border-0"
-                >
-                  Join
-                </Link>
+                <nav className="space-y-1" onClick={closeMenus}>
+                  <NavLink to="/" end className={mobileNavClass}>
+                    Overview
+                  </NavLink>
+                  <NavLink to="/requests" className={mobileNavClass}>
+                    Blood Requests
+                  </NavLink>
+                  <NavLink to="/donors" className={mobileNavClass}>
+                    Emergency Donors
+                  </NavLink>
+                  <NavLink to="/about" className={mobileNavClass}>
+                    About Us
+                  </NavLink>
+                  {isAuthenticated && (
+                    <>
+                      <div className="pt-3 pb-1 px-3 text-xs font-medium text-zinc-400">
+                        Workspace
+                      </div>
+                      <NavLink to="/dashboard" end className={mobileNavClass}>
+                        <LayoutDashboard
+                          className="w-4 h-4"
+                          strokeWidth={1.75}
+                        />
+                        Overview & Requests
+                      </NavLink>
+                      <NavLink
+                        to="/dashboard/donor-apply"
+                        className={mobileNavClass}
+                      >
+                        <UserCheck className="w-4 h-4" strokeWidth={1.75} />
+                        Donor Verification
+                      </NavLink>
+                      <NavLink
+                        to="/dashboard/donations"
+                        className={mobileNavClass}
+                      >
+                        <History className="w-4 h-4" strokeWidth={1.75} />
+                        Donation History
+                      </NavLink>
+                      <NavLink
+                        to="/dashboard/profile"
+                        className={mobileNavClass}
+                      >
+                        <Settings className="w-4 h-4" strokeWidth={1.75} />
+                        Profile Settings
+                      </NavLink>
+                    </>
+                  )}
+                  {isAdmin && (
+                    <>
+                      <div className="pt-3 pb-1 px-3 text-xs font-medium text-zinc-400">
+                        Administration
+                      </div>
+                      <NavLink to="/admin" end className={mobileNavClass}>
+                        <ShieldCheck className="w-4 h-4" strokeWidth={1.75} />
+                        Admin Overview
+                      </NavLink>
+                      <NavLink
+                        to="/admin/applications"
+                        className={mobileNavClass}
+                      >
+                        <ClipboardCheck
+                          className="w-4 h-4"
+                          strokeWidth={1.75}
+                        />
+                        <span className="flex-1">Applications</span>
+                        {pendingAppsCount > 0 && (
+                          <span className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-red-600 text-white leading-none">
+                            {pendingAppsCount}
+                          </span>
+                        )}
+                      </NavLink>
+                      <NavLink to="/admin/users" className={mobileNavClass}>
+                        <Users className="w-4 h-4" strokeWidth={1.75} />
+                        Users & Records
+                      </NavLink>
+                      <NavLink to="/admin/donors" className={mobileNavClass}>
+                        <HeartHandshake
+                          className="w-4 h-4"
+                          strokeWidth={1.75}
+                        />
+                        Verified Donors
+                      </NavLink>
+                      <NavLink
+                        to="/admin/audit-logs"
+                        className={mobileNavClass}
+                      >
+                        <FileClock className="w-4 h-4" strokeWidth={1.75} />
+                        Audit Logs
+                      </NavLink>
+                    </>
+                  )}
+                </nav>
               </div>
-            ) : (
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="w-full flex items-center justify-center gap-2 h-9 rounded-lg border border-red-200 text-sm font-medium text-red-600 hover:bg-red-50 active:scale-[0.98] transition-all cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
-                Sign out
-              </button>
-            )}
-          </div>
-        </aside>
-      </div>
+
+              <div className="pt-4 border-t border-zinc-100">
+                {!isAuthenticated ? (
+                  <div className="grid grid-cols-2 gap-2" onClick={closeMenus}>
+                    <Link
+                      to="/login"
+                      className="btn btn-sm h-9 bg-white border border-zinc-200 text-zinc-700"
+                    >
+                      Sign in
+                    </Link>
+                    <Link
+                      to="/signup"
+                      className="btn btn-sm h-9 bg-red-600 text-white border-0"
+                    >
+                      Join
+                    </Link>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="w-full flex items-center justify-center gap-2 h-9 rounded-lg border border-red-200 text-sm font-medium text-red-600 hover:bg-red-50 active:scale-[0.98] transition-all cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    Sign out
+                  </button>
+                )}
+              </div>
+            </aside>
+          </div>,
+          document.body,
+        )}
     </>
   );
 };

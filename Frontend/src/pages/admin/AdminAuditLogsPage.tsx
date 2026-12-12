@@ -164,7 +164,9 @@ export const AdminAuditLogsPage: React.FC = () => {
                   {logs.map((log) => (
                     <tr key={log.id} className="hover:bg-stone-50/70">
                       <td className="font-mono-num text-xs text-zinc-500 whitespace-nowrap">
-                        {new Date(log.created_at).toLocaleString()}
+                        {new Date(log.created_at).toLocaleString(undefined, {
+                          timeZone: "Asia/Dhaka",
+                        })}
                       </td>
                       <td className="text-xs font-medium text-zinc-800">
                         {log.actor_username
@@ -199,7 +201,9 @@ export const AdminAuditLogsPage: React.FC = () => {
                       {log.action}
                     </span>
                     <span className="font-mono-num text-[11px] text-zinc-400">
-                      {new Date(log.created_at).toLocaleString()}
+                      {new Date(log.created_at).toLocaleString(undefined, {
+                        timeZone: "Asia/Dhaka",
+                      })}
                     </span>
                   </div>
                   <p className="text-xs text-zinc-700">

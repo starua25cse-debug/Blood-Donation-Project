@@ -1,4 +1,5 @@
-import React from "react";
+import React, { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
 
 interface ConfirmModalProps {
@@ -24,7 +25,18 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   onConfirm,
   onCancel,
 }) => {
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isLoading) {
+        onCancel();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, isLoading, onCancel]);
+
+  if (!isOpen || typeof document === "undefined") return null;
 
   const iconWrap =
     variant === "success"
@@ -47,7 +59,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
         ? Info
         : AlertTriangle;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
@@ -56,7 +68,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
     >
       <div
         className="fixed inset-0 bg-zinc-950/40 backdrop-blur-[1px] animate-backdrop-enter"
-        onClick={onCancel}
+        onClick={isLoading ? undefined : onCancel}
       />
       <div className="relative z-10 w-full max-w-md bg-white border border-zinc-200 rounded-2xl shadow-xl p-6 animate-modal-enter">
         <div className="flex items-start justify-between gap-3">
@@ -81,8 +93,9 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
           <button
             type="button"
             onClick={onCancel}
+            disabled={isLoading}
             aria-label="Close modal"
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -110,6 +123,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };

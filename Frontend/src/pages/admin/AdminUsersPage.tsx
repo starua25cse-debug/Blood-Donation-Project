@@ -186,12 +186,16 @@ export const AdminUsersPage: React.FC = () => {
         );
       }
       queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-user-details"] });
       queryClient.invalidateQueries({ queryKey: ["admin-list"] });
       queryClient.invalidateQueries({ queryKey: ["admin-donors"] });
       queryClient.invalidateQueries({ queryKey: ["emergency-donors"] });
       queryClient.invalidateQueries({ queryKey: ["admin-stats"] });
       queryClient.invalidateQueries({ queryKey: ["home-donor-count"] });
       queryClient.invalidateQueries({ queryKey: ["admin-audit-logs"] });
+      setInspectedUser((prev) =>
+        prev && prev.id === vars.userId ? { ...prev, ...vars.payload } : prev,
+      );
       setRoleConfirmTarget(null);
     },
     onError: (err) =>
@@ -335,7 +339,10 @@ export const AdminUsersPage: React.FC = () => {
                       </td>
                       <td className="font-mono-num text-xs text-zinc-500">
                         {admin.created_at
-                          ? new Date(admin.created_at).toLocaleDateString()
+                          ? new Date(admin.created_at).toLocaleDateString(
+                              undefined,
+                              { timeZone: "Asia/Dhaka" },
+                            )
                           : "—"}
                       </td>
                     </tr>
@@ -709,11 +716,15 @@ export const AdminUsersPage: React.FC = () => {
 
                                 <button
                                   type="button"
+                                  disabled={
+                                    deleteUserMutation.isPending ||
+                                    updateUserMutation.isPending
+                                  }
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setDeleteTarget(u);
                                   }}
-                                  className="p-1.5 rounded-lg text-zinc-500 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                                  className="p-1.5 rounded-lg text-zinc-500 hover:text-red-600 hover:bg-red-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                   title="Delete user"
                                   aria-label="Delete user"
                                 >
@@ -789,6 +800,7 @@ export const AdminUsersPage: React.FC = () => {
                         <>
                           <button
                             type="button"
+                            disabled={updateUserMutation.isPending}
                             onClick={(e) => {
                               e.stopPropagation();
                               setRoleConfirmTarget({
@@ -796,12 +808,13 @@ export const AdminUsersPage: React.FC = () => {
                                 nextRole: u.role === "user" ? "admin" : "user",
                               });
                             }}
-                            className="h-8 px-3 rounded-lg border border-zinc-200 text-xs font-medium text-zinc-700"
+                            className="h-8 px-3 rounded-lg border border-zinc-200 text-xs font-medium text-zinc-700 disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             {u.role === "user" ? "Promote to Admin" : "Demote"}
                           </button>
                           <button
                             type="button"
+                            disabled={updateUserMutation.isPending}
                             onClick={(e) => {
                               e.stopPropagation();
                               updateUserMutation.mutate({
@@ -809,17 +822,21 @@ export const AdminUsersPage: React.FC = () => {
                                 payload: { is_active: !u.is_active },
                               });
                             }}
-                            className="h-8 px-3 rounded-lg border border-zinc-200 text-xs font-medium text-zinc-700"
+                            className="h-8 px-3 rounded-lg border border-zinc-200 text-xs font-medium text-zinc-700 disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             {u.is_active ? "Suspend" : "Activate"}
                           </button>
                           <button
                             type="button"
+                            disabled={
+                              deleteUserMutation.isPending ||
+                              updateUserMutation.isPending
+                            }
                             onClick={(e) => {
                               e.stopPropagation();
                               setDeleteTarget(u);
                             }}
-                            className="h-8 px-3 rounded-lg border border-red-200 text-xs font-medium text-red-700"
+                            className="h-8 px-3 rounded-lg border border-red-200 text-xs font-medium text-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             Delete
                           </button>
@@ -1045,7 +1062,9 @@ export const AdminUsersPage: React.FC = () => {
                           <dd className="font-mono-num font-medium text-zinc-900 mt-0.5">
                             {new Date(
                               inspectedDetails.created_at,
-                            ).toLocaleDateString()}
+                            ).toLocaleDateString(undefined, {
+                              timeZone: "Asia/Dhaka",
+                            })}
                           </dd>
                         </div>
                         <div>

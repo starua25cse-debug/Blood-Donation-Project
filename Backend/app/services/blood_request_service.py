@@ -288,11 +288,20 @@ class BloodRequestService:
             )
 
         donor_user: User | None = None
+        existing_record: DonationRecord | None = None
         if new_status == "completed":
             donor_profile: DonorProfile | None = None
             if db is not None:
                 donor_user = (
                     db.query(User).filter(User.id == pledge.donor_user_id).first()
+                )
+                existing_record = (
+                    db.query(DonationRecord)
+                    .filter(
+                        DonationRecord.donor_id == pledge.donor_user_id,
+                        DonationRecord.request_id == req_obj.id,
+                    )
+                    .first()
                 )
             if donor_db is not None:
                 donor_profile = (
@@ -300,21 +309,27 @@ class BloodRequestService:
                     .filter(DonorProfile.user_id == pledge.donor_user_id)
                     .first()
                 )
-            effective_last_date = DonationRecordService.get_effective_last_donation_date(
-                donor_user.last_donation_date if donor_user else None,
-                donor_profile.last_donation_date if donor_profile else None,
+            already_verified_for_this_request = (
+                existing_record is not None and existing_record.verified_by_admin
             )
-            eligibility = DonationRecordService.get_next_donation_info(
-                effective_last_date
-            )
-            if not eligibility["can_donate_now"]:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=(
-                        "Donor is currently in the 90-day cooldown period. "
-                        f"Eligible on {eligibility['next_eligible_date']}."
-                    ),
+            if not already_verified_for_this_request:
+                effective_last_date = (
+                    DonationRecordService.get_effective_last_donation_date(
+                        donor_user.last_donation_date if donor_user else None,
+                        donor_profile.last_donation_date if donor_profile else None,
+                    )
                 )
+                eligibility = DonationRecordService.get_next_donation_info(
+                    effective_last_date
+                )
+                if not eligibility["can_donate_now"]:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            "Donor is currently in the 90-day cooldown period. "
+                            f"Eligible on {eligibility['next_eligible_date']}."
+                        ),
+                    )
 
         prev_pledge_status = pledge.status
         prev_req_status = req_obj.status
@@ -324,7 +339,6 @@ class BloodRequestService:
 
         cancelled_other_pledges: list[BloodRequestPledge] = []
         created_record: DonationRecord | None = None
-        existing_record: DonationRecord | None = None
         prev_record_verified: bool | None = None
         prev_user_last_date: date | None = None
         prev_user_available: bool | None = None
@@ -363,14 +377,6 @@ class BloodRequestService:
 
             if db is not None:
                 today = dhaka_today()
-                existing_record = (
-                    db.query(DonationRecord)
-                    .filter(
-                        DonationRecord.donor_id == pledge.donor_user_id,
-                        DonationRecord.request_id == req_obj.id,
-                    )
-                    .first()
-                )
                 increment_total = True
                 if existing_record is not None:
                     prev_record_verified = existing_record.verified_by_admin

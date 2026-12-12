@@ -277,9 +277,15 @@ export const DonorApplyPage: React.FC = () => {
               <span className="text-xs text-zinc-500 block">Approved On</span>
               <span className="font-mono-num text-zinc-800">
                 {existingApp?.reviewed_at
-                  ? new Date(existingApp.reviewed_at).toLocaleDateString()
+                  ? new Date(existingApp.reviewed_at).toLocaleDateString(
+                      undefined,
+                      { timeZone: "Asia/Dhaka" },
+                    )
                   : existingApp?.created_at
-                    ? new Date(existingApp.created_at).toLocaleDateString()
+                    ? new Date(existingApp.created_at).toLocaleDateString(
+                        undefined,
+                        { timeZone: "Asia/Dhaka" },
+                      )
                     : "Active"}
               </span>
             </div>
@@ -324,7 +330,10 @@ export const DonorApplyPage: React.FC = () => {
                 <p className="text-xs text-zinc-500 mt-0.5">
                   Submitted{" "}
                   <span className="font-mono-num">
-                    {new Date(existingApp.created_at).toLocaleDateString()}
+                    {new Date(existingApp.created_at).toLocaleDateString(
+                      undefined,
+                      { timeZone: "Asia/Dhaka" },
+                    )}
                   </span>{" "}
                   · An administrator is verifying your details. Duplicate
                   submissions are disabled while pending.
@@ -383,8 +392,14 @@ export const DonorApplyPage: React.FC = () => {
                 <p className="text-xs text-red-700">
                   Reviewed{" "}
                   {existingApp.reviewed_at
-                    ? new Date(existingApp.reviewed_at).toLocaleDateString()
-                    : new Date(existingApp.created_at).toLocaleDateString()}{" "}
+                    ? new Date(existingApp.reviewed_at).toLocaleDateString(
+                        undefined,
+                        { timeZone: "Asia/Dhaka" },
+                      )
+                    : new Date(existingApp.created_at).toLocaleDateString(
+                        undefined,
+                        { timeZone: "Asia/Dhaka" },
+                      )}{" "}
                   · Review the feedback below, correct your details, and
                   re-submit.
                 </p>
@@ -425,7 +440,10 @@ export const DonorApplyPage: React.FC = () => {
           </div>
 
           <form
-            onSubmit={handleSubmit((vals) => applyMutation.mutate(vals))}
+            onSubmit={handleSubmit((vals) => {
+              if (applyMutation.isPending) return;
+              applyMutation.mutate(vals);
+            })}
             className="grid grid-cols-1 md:grid-cols-2 gap-4"
           >
             <div className="space-y-1.5">
