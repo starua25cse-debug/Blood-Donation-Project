@@ -273,7 +273,7 @@ def review_donor_application(
         action=f"DONOR_APPLICATION_{payload.decision.upper()}",
         target_type="donor_application",
         target_id=updated_app.id,
-        details=f"user_id={updated_app.user_id}, note={payload.admin_note}",
+        details=f"user_id={updated_app.user_id}, note={updated_app.admin_note}",
         actor=admin_user,
     )
 

@@ -115,12 +115,21 @@ class DonorApplicationAdminResponse(BaseModel):
 class DonorApplicationReview(BaseModel):
     decision: Literal["approved", "rejected"]
     admin_note: str | None = Field(None, max_length=500)
+    review_note: str | None = Field(None, max_length=500)
+    rejection_reason: str | None = Field(None, max_length=500)
 
     @model_validator(mode="after")
     def validate_rejection_reason(self) -> "DonorApplicationReview":
-        if self.decision == "rejected" and (
-            not self.admin_note or not self.admin_note.strip()
-        ):
+        resolved_note = next(
+            (
+                val.strip()
+                for val in (self.admin_note, self.review_note, self.rejection_reason)
+                if isinstance(val, str) and val.strip()
+            ),
+            None,
+        )
+        self.admin_note = resolved_note
+        if self.decision == "rejected" and not resolved_note:
             raise ValueError(
                 "Rejection reason (admin_note) is required when rejecting."
             )
