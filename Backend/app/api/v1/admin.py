@@ -285,6 +285,7 @@ def list_verified_donors_for_admin(
     only_eligible_now: bool = Query(False),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0, le=1_000_000),
+    db: Session = Depends(get_db),
     donor_db: Session = Depends(get_donor_db),
     _current_admin: User = Depends(require_admin),
 ):
@@ -296,6 +297,7 @@ def list_verified_donors_for_admin(
         only_eligible_now=only_eligible_now,
         limit=limit,
         offset=offset,
+        db=db,
     )
 
 

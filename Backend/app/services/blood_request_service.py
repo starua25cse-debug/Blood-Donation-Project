@@ -124,8 +124,12 @@ class BloodRequestService:
                 detail="Your donor status is currently set to unavailable.",
             )
 
+        effective_last_date = DonationRecordService.get_effective_last_donation_date(
+            current_user.last_donation_date,
+            donor_profile.last_donation_date,
+        )
         eligibility = DonationRecordService.get_next_donation_info(
-            donor_profile.last_donation_date
+            effective_last_date
         )
         if not eligibility["can_donate_now"]:
             raise HTTPException(
@@ -283,21 +287,64 @@ class BloodRequestService:
                 detail="Cannot complete a pledge for a blood request that is not open.",
             )
 
+        donor_user: User | None = None
+        if new_status == "completed":
+            donor_profile: DonorProfile | None = None
+            if db is not None:
+                donor_user = (
+                    db.query(User).filter(User.id == pledge.donor_user_id).first()
+                )
+            if donor_db is not None:
+                donor_profile = (
+                    donor_db.query(DonorProfile)
+                    .filter(DonorProfile.user_id == pledge.donor_user_id)
+                    .first()
+                )
+            effective_last_date = DonationRecordService.get_effective_last_donation_date(
+                donor_user.last_donation_date if donor_user else None,
+                donor_profile.last_donation_date if donor_profile else None,
+            )
+            eligibility = DonationRecordService.get_next_donation_info(
+                effective_last_date
+            )
+            if not eligibility["can_donate_now"]:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        "Donor is currently in the 90-day cooldown period. "
+                        f"Eligible on {eligibility['next_eligible_date']}."
+                    ),
+                )
+
         prev_pledge_status = pledge.status
         prev_req_status = req_obj.status
         pledge.status = new_status
         receiver_db.add(pledge)
         receiver_db.flush()
 
+        cancelled_other_pledges: list[BloodRequestPledge] = []
         created_record: DonationRecord | None = None
         existing_record: DonationRecord | None = None
         prev_record_verified: bool | None = None
-        donor_user: User | None = None
         prev_user_last_date: date | None = None
         prev_user_available: bool | None = None
         should_sync_donor_db = False
 
         if new_status == "completed":
+            other_active_pledges = (
+                receiver_db.query(BloodRequestPledge)
+                .filter(
+                    BloodRequestPledge.donor_user_id == pledge.donor_user_id,
+                    BloodRequestPledge.id != pledge.id,
+                    BloodRequestPledge.status == "pledged",
+                )
+                .all()
+            )
+            for other_pledge in other_active_pledges:
+                other_pledge.status = "cancelled"
+                receiver_db.add(other_pledge)
+                cancelled_other_pledges.append(other_pledge)
+
             if req_obj.status == "open":
                 completed_units = (
                     receiver_db.query(
@@ -344,9 +391,6 @@ class BloodRequestService:
                     )
                     db.add(created_record)
 
-                donor_user = (
-                    db.query(User).filter(User.id == pledge.donor_user_id).first()
-                )
                 if donor_user:
                     prev_user_last_date = donor_user.last_donation_date
                     prev_user_available = donor_user.is_available
@@ -390,6 +434,9 @@ class BloodRequestService:
                 req_obj.status = prev_req_status
                 receiver_db.add(pledge)
                 receiver_db.add(req_obj)
+                for other_pledge in cancelled_other_pledges:
+                    other_pledge.status = "pledged"
+                    receiver_db.add(other_pledge)
                 receiver_db.commit()
                 raise
 
@@ -416,6 +463,9 @@ class BloodRequestService:
                     req_obj.status = prev_req_status
                     receiver_db.add(pledge)
                     receiver_db.add(req_obj)
+                    for other_pledge in cancelled_other_pledges:
+                        other_pledge.status = "pledged"
+                        receiver_db.add(other_pledge)
                     receiver_db.commit()
                     raise
 
@@ -673,23 +723,40 @@ class BloodRequestService:
                 detail="Open blood request cannot have needed_date in the past.",
             )
 
-        effective_units_needed = updates.get("units_needed", req_obj.units_needed)
-        if effective_units_needed is not None:
-            completed_units = (
-                receiver_db.query(
-                    func.coalesce(func.sum(BloodRequestPledge.units_pledged), 0)
-                )
-                .filter(
-                    BloodRequestPledge.request_id == req_obj.id,
-                    BloodRequestPledge.status == "completed",
-                )
-                .scalar()
-                or 0
+        active_pledge_rows = (
+            receiver_db.query(
+                BloodRequestPledge.status, BloodRequestPledge.units_pledged
             )
-            if effective_units_needed < completed_units:
+            .filter(
+                BloodRequestPledge.request_id == req_obj.id,
+                BloodRequestPledge.status.in_(["pledged", "completed"]),
+            )
+            .all()
+        )
+        completed_units = sum(
+            units
+            for pledge_status, units in active_pledge_rows
+            if pledge_status == "completed"
+        )
+        active_units = sum(units for _, units in active_pledge_rows)
+
+        if "blood_group" in updates and updates["blood_group"] is not None:
+            new_blood_group = str(updates["blood_group"]).strip().upper()
+            if (
+                new_blood_group != (req_obj.blood_group or "").upper()
+                and active_pledge_rows
+            ):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"units_needed cannot be lower than already completed units ({completed_units}).",
+                    detail="Cannot change blood_group while active or completed pledges exist for this request.",
+                )
+
+        effective_units_needed = updates.get("units_needed", req_obj.units_needed)
+        if effective_units_needed is not None:
+            if effective_units_needed < active_units:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"units_needed cannot be lower than active pledged and completed units ({active_units}).",
                 )
             if completed_units > 0 and effective_units_needed <= completed_units and effective_status == "open":
                 if updates.get("status") == "open":

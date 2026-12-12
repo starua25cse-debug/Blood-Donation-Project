@@ -1,3 +1,4 @@
+import logging
 import secrets
 from typing import List, Optional
 from fastapi import HTTPException, status
@@ -16,6 +17,8 @@ from app.models.user import User
 from app.schemas.user import UserAdminUpdate
 from app.services.db_sync_service import DatabaseSyncService
 from app.services.donation_record_service import DonationRecordService
+
+logger = logging.getLogger(__name__)
 
 
 class AdminService:
@@ -203,6 +206,7 @@ class AdminService:
         only_eligible_now: bool = False,
         limit: int = 20,
         offset: int = 0,
+        db: Optional[Session] = None,
     ) -> dict:
         query = donor_db.query(DonorProfile).filter(DonorProfile.is_verified.is_(True))
 
@@ -238,9 +242,26 @@ class AdminService:
             DonorProfile.id.desc(),
         ).all()
 
+        active_users_map: Optional[dict] = None
+        if db is not None:
+            active_users_map = {
+                uid: last_date
+                for uid, last_date in db.query(User.id, User.last_donation_date)
+                .filter(User.is_active.is_(True))
+                .all()
+            }
+            profiles = [p for p in profiles if p.user_id in active_users_map]
+
         enriched = []
         for p in profiles:
-            info = DonationRecordService.get_next_donation_info(p.last_donation_date)
+            effective_last_date = (
+                DonationRecordService.get_effective_last_donation_date(
+                    p.last_donation_date, active_users_map[p.user_id]
+                )
+                if active_users_map is not None
+                else p.last_donation_date
+            )
+            info = DonationRecordService.get_next_donation_info(effective_last_date)
             if only_eligible_now and not info["can_donate_now"]:
                 continue
             enriched.append(
@@ -261,7 +282,7 @@ class AdminService:
                     "permanent_address": p.permanent_address,
                     "is_available": p.is_available,
                     "is_verified": p.is_verified,
-                    "last_donation_date": p.last_donation_date,
+                    "last_donation_date": effective_last_date,
                     "total_donations": p.total_donations,
                     "next_eligible_date": info["next_eligible_date"],
                     "can_donate_now": info["can_donate_now"],
@@ -351,10 +372,26 @@ class AdminService:
                 )
             updates["phone"] = clean_phone
 
+        prev_is_active = target_user.is_active
+        prev_role = target_user.role
+        prev_token_version = target_user.token_version
+        prev_user_snapshot = {
+            field: getattr(target_user, field) for field in updates if hasattr(target_user, field)
+        }
+
         for field, value in updates.items():
             if isinstance(value, str) and field not in {"blood_group", "role"}:
                 value = value.strip()
             setattr(target_user, field, value)
+
+        is_suspended = prev_is_active and updates.get("is_active") is False
+        is_demoted = (
+            prev_role == "admin"
+            and "role" in updates
+            and updates["role"] != "admin"
+        )
+        if is_suspended or is_demoted:
+            target_user.token_version = (target_user.token_version or 0) + 1
 
         db.add(target_user)
         try:
@@ -367,13 +404,37 @@ class AdminService:
             )
         db.refresh(target_user)
 
-        DatabaseSyncService.sync_user_profile(
-            user=target_user,
-            db=db,
-            donor_db=donor_db,
-            receiver_db=receiver_db,
-            promoted_by_admin_id=current_admin.id,
-        )
+        try:
+            DatabaseSyncService.sync_user_profile(
+                user=target_user,
+                db=db,
+                donor_db=donor_db,
+                receiver_db=receiver_db,
+                promoted_by_admin_id=current_admin.id,
+            )
+        except Exception:
+            logger.exception(
+                "Cross-DB sync failed in update_user_by_admin for user_id=%s; rolling back main DB changes.",
+                target_user.id,
+            )
+            if donor_db is not None:
+                donor_db.rollback()
+            if receiver_db is not None:
+                receiver_db.rollback()
+            db.rollback()
+            try:
+                for field, prev_value in prev_user_snapshot.items():
+                    setattr(target_user, field, prev_value)
+                target_user.token_version = prev_token_version
+                db.add(target_user)
+                db.commit()
+            except Exception:
+                db.rollback()
+                logger.exception(
+                    "Failed to roll back main DB user state after cross-DB sync failure for user_id=%s.",
+                    target_user.id,
+                )
+            raise
         return DonationRecordService.attach_donation_eligibility(target_user)
 
     @staticmethod
@@ -491,43 +552,45 @@ class AdminService:
             db.query(func.count(User.id)).filter(User.role == "admin").scalar() or 0
         )
 
-        total_verified_donors = (
-            donor_db.query(func.count(DonorProfile.id))
+        active_users_map = {
+            uid: last_date
+            for uid, last_date in db.query(User.id, User.last_donation_date)
+            .filter(User.is_active.is_(True))
+            .all()
+        }
+        verified_profiles = (
+            donor_db.query(
+                DonorProfile.user_id,
+                DonorProfile.is_available,
+                DonorProfile.last_donation_date,
+                DonorProfile.blood_group,
+            )
             .filter(DonorProfile.is_verified.is_(True))
-            .scalar()
-            or 0
-        )
-        available_donors_count = (
-            donor_db.query(func.count(DonorProfile.id))
-            .filter(
-                DonorProfile.is_verified.is_(True),
-                DonorProfile.is_available.is_(True),
-            )
-            .scalar()
-            or 0
-        )
-
-        available_donors = (
-            donor_db.query(DonorProfile.last_donation_date)
-            .filter(
-                DonorProfile.is_verified.is_(True),
-                DonorProfile.is_available.is_(True),
-            )
             .all()
         )
+        active_verified_profiles = [
+            p for p in verified_profiles if p.user_id in active_users_map
+        ]
+
+        total_verified_donors = len(active_verified_profiles)
+        available_profiles = [
+            p for p in active_verified_profiles if p.is_available
+        ]
+        available_donors_count = len(available_profiles)
         eligible_now_count = sum(
             1
-            for (last_date,) in available_donors
-            if DonationRecordService.get_next_donation_info(last_date)["can_donate_now"]
+            for p in available_profiles
+            if DonationRecordService.get_next_donation_info(
+                DonationRecordService.get_effective_last_donation_date(
+                    p.last_donation_date, active_users_map[p.user_id]
+                )
+            )["can_donate_now"]
         )
 
-        grouped_rows = (
-            donor_db.query(DonorProfile.blood_group, func.count(DonorProfile.id))
-            .filter(DonorProfile.is_verified.is_(True))
-            .group_by(DonorProfile.blood_group)
-            .all()
-        )
-        donors_by_blood_group = {(bg or "UNKNOWN"): count for bg, count in grouped_rows}
+        donors_by_blood_group: dict[str, int] = {}
+        for p in active_verified_profiles:
+            bg_key = p.blood_group or "UNKNOWN"
+            donors_by_blood_group[bg_key] = donors_by_blood_group.get(bg_key, 0) + 1
 
         pending_applications = (
             donor_db.query(func.count(DonorApplication.id))
@@ -629,10 +692,48 @@ class AdminService:
             )
             already_counted_for_request = existing_verified is not None
 
+        donor_user = db.query(User).filter(User.id == record.donor_id).first()
+        donor_profile = (
+            donor_db.query(DonorProfile)
+            .filter(DonorProfile.user_id == record.donor_id)
+            .first()
+            if donor_db is not None
+            else None
+        )
+
+        if not already_counted_for_request:
+            verified_dates = (
+                db.query(DonationRecord.donation_date)
+                .filter(
+                    DonationRecord.donor_id == record.donor_id,
+                    DonationRecord.id != record.id,
+                    DonationRecord.verified_by_admin.is_(True),
+                )
+                .all()
+            )
+            known_dates = {d for (d,) in verified_dates if d is not None}
+            if donor_user and donor_user.last_donation_date is not None:
+                known_dates.add(donor_user.last_donation_date)
+            if donor_profile and donor_profile.last_donation_date is not None:
+                known_dates.add(donor_profile.last_donation_date)
+
+            for known_date in sorted(known_dates, reverse=True):
+                if (
+                    abs((record.donation_date - known_date).days)
+                    < settings.DONATION_COOLDOWN_DAYS
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            "Cannot verify donation record: donor already has a verified "
+                            f"donation on {known_date} within the "
+                            f"{settings.DONATION_COOLDOWN_DAYS}-day cooldown period."
+                        ),
+                    )
+
         record.verified_by_admin = True
         db.add(record)
 
-        donor_user = db.query(User).filter(User.id == record.donor_id).first()
         prev_user_last_date = donor_user.last_donation_date if donor_user else None
         prev_user_available = donor_user.is_available if donor_user else None
         if donor_user and (

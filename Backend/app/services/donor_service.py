@@ -119,6 +119,19 @@ class DonorService:
                 detail="Rejection reason (admin_note) is required when rejecting an application.",
             )
 
+        main_user = (
+            db.query(User).filter(User.id == application.user_id).first()
+            if db is not None
+            else None
+        )
+        if review.decision == "approved" and db is not None and (
+            not main_user or not main_user.is_active
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot approve donor application for a missing or suspended user account.",
+            )
+
         prev_status = application.status
         prev_note = application.admin_note
         prev_reviewer = application.reviewed_by_admin_id
@@ -129,11 +142,6 @@ class DonorService:
         application.reviewed_by_admin_id = admin_user.id
         application.reviewed_at = datetime.now(UTC)
 
-        main_user = (
-            db.query(User).filter(User.id == application.user_id).first()
-            if db is not None
-            else None
-        )
         created_profile = False
         profile: DonorProfile | None = None
 
@@ -266,6 +274,29 @@ class DonorService:
 
         user_changed = False
         if db is not None:
+            if "full_name" in updates and profile.full_name:
+                name_parts = profile.full_name.split(None, 1)
+                if name_parts:
+                    current_user.first_name = name_parts[0]
+                    current_user.last_name = name_parts[1] if len(name_parts) > 1 else ""
+                    user_changed = True
+            if "mobile_number" in updates and profile.mobile_number:
+                if profile.mobile_number != current_user.phone:
+                    existing_phone_user = (
+                        db.query(User.id)
+                        .filter(
+                            User.phone == profile.mobile_number,
+                            User.id != current_user.id,
+                        )
+                        .first()
+                    )
+                    if existing_phone_user:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Phone number already registered to another account.",
+                        )
+                current_user.phone = profile.mobile_number
+                user_changed = True
             if "is_available" in updates and updates["is_available"] is not None:
                 current_user.is_available = updates["is_available"]
                 user_changed = True
@@ -283,6 +314,14 @@ class DonorService:
                 db.add(current_user)
                 db.flush()
             donor_db.commit()
+        except IntegrityError:
+            donor_db.rollback()
+            if db is not None:
+                db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Phone number already registered to another account.",
+            )
         except Exception:
             donor_db.rollback()
             if db is not None:

@@ -15,6 +15,13 @@ from app.services.blood_compatibility import BloodCompatibilityService
 
 class DonationRecordService:
     @staticmethod
+    def get_effective_last_donation_date(
+        *dates: Optional[date],
+    ) -> Optional[date]:
+        valid_dates = [d for d in dates if d is not None]
+        return max(valid_dates) if valid_dates else None
+
+    @staticmethod
     def get_next_donation_info(
         last_donation_date: Optional[date],
         cooldown_days: int = settings.DONATION_COOLDOWN_DAYS,
@@ -59,6 +66,7 @@ class DonationRecordService:
                 detail="Only verified donors can submit donation records.",
             )
 
+        verified_profile: Optional[DonorProfile] = None
         if donor_db is not None:
             verified_profile = (
                 donor_db.query(DonorProfile)
@@ -74,8 +82,12 @@ class DonationRecordService:
                     detail="Verified donor profile not found.",
                 )
 
+        effective_last_date = DonationRecordService.get_effective_last_donation_date(
+            current_user.last_donation_date,
+            verified_profile.last_donation_date if verified_profile else None,
+        )
         eligibility = DonationRecordService.get_next_donation_info(
-            current_user.last_donation_date
+            effective_last_date
         )
         if not eligibility["can_donate_now"]:
             raise HTTPException(

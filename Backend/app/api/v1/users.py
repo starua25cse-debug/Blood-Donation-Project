@@ -222,6 +222,7 @@ def confirm_email_change(
 
     prev_email = current_user.email
     current_user.email = normalized_email
+    current_user.token_version = (current_user.token_version or 0) + 1
     db.add(current_user)
 
     admin_rec = (
