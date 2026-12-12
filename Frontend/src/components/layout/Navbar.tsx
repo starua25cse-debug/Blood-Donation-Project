@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import toast from "react-hot-toast";
 import {
+  Bell,
+  CheckCheck,
+  CheckCircle2,
   ChevronDown,
   ClipboardCheck,
   Droplet,
@@ -15,16 +20,75 @@ import {
   UserCheck,
   Users,
   X,
+  XCircle,
 } from "lucide-react";
+import { fetchAdminDashboardStats } from "../../api/admin";
+import { apiClient, getApiErrorMessage } from "../../api/client";
 import { useAuth } from "../../context/useAuth";
+import type { DonorNotificationResponse } from "../../types/api";
 
 export const Navbar: React.FC = () => {
   const { user, isAuthenticated, isAdmin, logout } = useAuth();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [notifMenuOpen, setNotifMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
+  const notifMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const { data: notifications = [] } = useQuery<DonorNotificationResponse[]>({
+    queryKey: ["donor-notifications", user?.id],
+    enabled: isAuthenticated && Boolean(user?.id),
+    refetchInterval: 60_000,
+    queryFn: async () => {
+      const { data } = await apiClient.get<DonorNotificationResponse[]>(
+        "/donors/notifications",
+        { params: { limit: 20 } },
+      );
+      return Array.isArray(data) ? data : [];
+    },
+  });
+
+  const { data: adminStats } = useQuery({
+    queryKey: ["admin-stats"],
+    enabled: isAuthenticated && isAdmin,
+    refetchInterval: 60_000,
+    queryFn: fetchAdminDashboardStats,
+  });
+
+  const unreadCount = notifications.filter((n) => !n.is_read).length;
+  const pendingAppsCount = adminStats?.donors?.pending_applications ?? 0;
+
+  const markAllReadMutation = useMutation({
+    mutationFn: () => apiClient.patch("/donors/notifications/read-all"),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["donor-notifications"] });
+    },
+    onError: (err) =>
+      toast.error(getApiErrorMessage(err, "Could not mark notifications read")),
+  });
+
+  const handleNotificationClick = async (notif: DonorNotificationResponse) => {
+    setNotifMenuOpen(false);
+    if (!notif.is_read) {
+      try {
+        await apiClient.patch(`/donors/notifications/${notif.id}/read`);
+        queryClient.invalidateQueries({ queryKey: ["donor-notifications"] });
+      } catch {
+        // Non-blocking read sync on navigation
+      }
+    }
+    if (
+      notif.medical_condition === "application_approved" ||
+      notif.medical_condition === "application_rejected"
+    ) {
+      navigate("/dashboard/donor-apply");
+    } else {
+      navigate("/dashboard");
+    }
+  };
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -34,12 +98,19 @@ export const Navbar: React.FC = () => {
       ) {
         setUserMenuOpen(false);
       }
+      if (
+        notifMenuRef.current &&
+        !notifMenuRef.current.contains(e.target as Node)
+      ) {
+        setNotifMenuOpen(false);
+      }
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setMobileOpen(false);
         setUserMenuOpen(false);
+        setNotifMenuOpen(false);
       }
     };
 
@@ -65,6 +136,7 @@ export const Navbar: React.FC = () => {
   const closeMenus = () => {
     setMobileOpen(false);
     setUserMenuOpen(false);
+    setNotifMenuOpen(false);
   };
 
   const handleLogout = async () => {
@@ -141,7 +213,12 @@ export const Navbar: React.FC = () => {
             {isAdmin && (
               <NavLink to="/admin" className={desktopNavClass}>
                 <ShieldCheck className="w-4 h-4" strokeWidth={1.75} />
-                Admin
+                <span>Admin</span>
+                {pendingAppsCount > 0 && (
+                  <span className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-red-600 text-white leading-none">
+                    {pendingAppsCount > 99 ? "99+" : pendingAppsCount}
+                  </span>
+                )}
               </NavLink>
             )}
           </nav>
@@ -164,14 +241,147 @@ export const Navbar: React.FC = () => {
                 </Link>
               </>
             ) : (
-              <div className="relative" ref={userMenuRef}>
-                <button
-                  type="button"
-                  onClick={() => setUserMenuOpen((prev) => !prev)}
-                  aria-expanded={userMenuOpen}
-                  aria-haspopup="menu"
-                  className="inline-flex items-center gap-2 h-9 px-2.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 hover:border-zinc-300 active:scale-[0.98] text-sm transition-all duration-200 cursor-pointer"
-                >
+              <div className="flex items-center gap-2">
+                {/* Notification Bell Dropdown */}
+                <div className="relative" ref={notifMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setNotifMenuOpen((prev) => !prev);
+                    }}
+                    aria-label="Open notifications"
+                    aria-expanded={notifMenuOpen}
+                    aria-haspopup="menu"
+                    className="relative inline-flex items-center justify-center w-9 h-9 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 hover:border-zinc-300 text-zinc-700 transition-all duration-200 cursor-pointer"
+                  >
+                    <Bell className="w-4 h-4" strokeWidth={1.75} />
+                    {unreadCount > 0 && (
+                      <span className="font-mono-num absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-semibold flex items-center justify-center ring-2 ring-white">
+                        {unreadCount > 9 ? "9+" : unreadCount}
+                      </span>
+                    )}
+                  </button>
+
+                  <div
+                    role="menu"
+                    aria-hidden={!notifMenuOpen}
+                    className={`absolute right-0 mt-2 w-80 sm:w-96 origin-top-right bg-white border border-zinc-200 rounded-xl shadow-xl z-50 transition-all duration-200 ease-out ${
+                      notifMenuOpen
+                        ? "opacity-100 scale-100 translate-y-0 visible pointer-events-auto"
+                        : "opacity-0 scale-95 -translate-y-1.5 invisible pointer-events-none"
+                    }`}
+                  >
+                    <div className="px-4 py-3 border-b border-zinc-100 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold text-zinc-900">
+                          Notifications
+                        </span>
+                        {unreadCount > 0 && (
+                          <span className="font-mono-num px-1.5 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200/70 text-[11px] font-semibold">
+                            {unreadCount} unread
+                          </span>
+                        )}
+                      </div>
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          disabled={markAllReadMutation.isPending}
+                          onClick={() => markAllReadMutation.mutate()}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-red-700 hover:text-red-800 disabled:opacity-50 cursor-pointer"
+                        >
+                          <CheckCheck className="w-3.5 h-3.5" />
+                          Mark all as read
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="max-h-80 overflow-y-auto divide-y divide-zinc-100">
+                      {notifications.length === 0 ? (
+                        <div className="px-4 py-8 text-center text-xs text-zinc-500">
+                          No notifications yet.
+                        </div>
+                      ) : (
+                        notifications.map((notif) => {
+                          const isApprovedApp =
+                            notif.medical_condition === "application_approved";
+                          const isRejectedApp =
+                            notif.medical_condition === "application_rejected";
+                          const isAppDecision = isApprovedApp || isRejectedApp;
+
+                          return (
+                            <button
+                              key={notif.id}
+                              type="button"
+                              role="menuitem"
+                              tabIndex={notifMenuOpen ? 0 : -1}
+                              onClick={() => handleNotificationClick(notif)}
+                              className={`w-full text-left px-4 py-3 hover:bg-stone-50 transition-colors cursor-pointer space-y-1.5 ${
+                                notif.is_read ? "bg-white" : "bg-red-50/35"
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  {!notif.is_read && (
+                                    <span className="w-2 h-2 rounded-full bg-red-600 shrink-0" />
+                                  )}
+                                  {isApprovedApp && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      Approved
+                                    </span>
+                                  )}
+                                  {isRejectedApp && (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-50 text-red-700 border border-red-200/80">
+                                      <XCircle className="w-3 h-3" />
+                                      Rejected
+                                    </span>
+                                  )}
+                                  <span className="text-xs font-semibold text-zinc-900">
+                                    {notif.title}
+                                  </span>
+                                </div>
+                                <span className="font-mono-num text-[10px] text-zinc-400 shrink-0">
+                                  {new Date(
+                                    notif.created_at,
+                                  ).toLocaleDateString()}
+                                </span>
+                              </div>
+
+                              {isAppDecision && notif.ward_or_cabin ? (
+                                <p className="text-xs text-zinc-600 line-clamp-2">
+                                  <strong className="font-medium text-zinc-800">
+                                    {isRejectedApp
+                                      ? "Reason:"
+                                      : "Admin note:"}
+                                  </strong>{" "}
+                                  {notif.ward_or_cabin}
+                                </p>
+                              ) : (
+                                <p className="text-xs text-zinc-600 line-clamp-2">
+                                  {notif.message}
+                                </p>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* User Account Dropdown */}
+                <div className="relative" ref={userMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotifMenuOpen(false);
+                      setUserMenuOpen((prev) => !prev);
+                    }}
+                    aria-expanded={userMenuOpen}
+                    aria-haspopup="menu"
+                    className="inline-flex items-center gap-2 h-9 px-2.5 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 hover:border-zinc-300 active:scale-[0.98] text-sm transition-all duration-200 cursor-pointer"
+                  >
                   <span className="font-mono-num text-xs font-semibold px-1.5 py-0.5 rounded bg-red-600 text-white">
                     {user?.blood_group}
                   </span>
@@ -258,13 +468,20 @@ export const Navbar: React.FC = () => {
                         to="/admin"
                         role="menuitem"
                         tabIndex={userMenuOpen ? 0 : -1}
-                        className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-red-700 font-medium hover:bg-red-50 transition-colors"
+                        className="flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-sm text-red-700 font-medium hover:bg-red-50 transition-colors"
                       >
-                        <ClipboardCheck
-                          className="w-4 h-4 text-red-600"
-                          strokeWidth={1.75}
-                        />
-                        Admin Console
+                        <span className="flex items-center gap-2.5">
+                          <ClipboardCheck
+                            className="w-4 h-4 text-red-600"
+                            strokeWidth={1.75}
+                          />
+                          Admin Console
+                        </span>
+                        {pendingAppsCount > 0 && (
+                          <span className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-red-600 text-white leading-none">
+                            {pendingAppsCount}
+                          </span>
+                        )}
                       </Link>
                     )}
                   </div>
@@ -282,6 +499,7 @@ export const Navbar: React.FC = () => {
                     </button>
                   </div>
                 </div>
+              </div>
               </div>
             )}
           </div>
@@ -383,7 +601,12 @@ export const Navbar: React.FC = () => {
                   </NavLink>
                   <NavLink to="/admin/applications" className={mobileNavClass}>
                     <ClipboardCheck className="w-4 h-4" strokeWidth={1.75} />
-                    Applications
+                    <span className="flex-1">Applications</span>
+                    {pendingAppsCount > 0 && (
+                      <span className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-red-600 text-white leading-none">
+                        {pendingAppsCount}
+                      </span>
+                    )}
                   </NavLink>
                   <NavLink to="/admin/users" className={mobileNavClass}>
                     <Users className="w-4 h-4" strokeWidth={1.75} />

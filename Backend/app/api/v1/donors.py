@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -102,7 +102,7 @@ def get_my_donor_application(
     app_record = (
         donor_db.query(DonorApplication)
         .filter(DonorApplication.user_id == current_user.id)
-        .order_by(DonorApplication.created_at.desc())
+        .order_by(DonorApplication.created_at.desc(), DonorApplication.id.desc())
         .first()
     )
     if not app_record:
@@ -203,29 +203,56 @@ def get_urgent_requests_for_verified_donor(
 
 @router.get("/notifications", response_model=list[DonorNotificationResponse])
 def get_my_donor_notifications(
+    response: Response,
     unread_only: bool = Query(False),
     limit: int = Query(30, ge=1, le=100),
-    verified_profile: DonorProfile = Depends(require_verified_donor),
+    current_user: User = Depends(get_current_user),
     donor_db: Session = Depends(get_donor_db),
 ):
+    unread_count = (
+        donor_db.query(DonorNotification)
+        .filter(
+            DonorNotification.user_id == current_user.id,
+            DonorNotification.is_read.is_(False),
+        )
+        .count()
+    )
+    response.headers["X-Unread-Count"] = str(unread_count)
+
     query = donor_db.query(DonorNotification).filter(
-        DonorNotification.donor_profile_id == verified_profile.id
+        DonorNotification.user_id == current_user.id
     )
     if unread_only:
         query = query.filter(DonorNotification.is_read.is_(False))
     return query.order_by(DonorNotification.created_at.desc()).limit(limit).all()
 
 
+@router.get("/notifications/unread-count")
+def get_my_unread_notification_count(
+    current_user: User = Depends(get_current_user),
+    donor_db: Session = Depends(get_donor_db),
+):
+    unread_count = (
+        donor_db.query(DonorNotification)
+        .filter(
+            DonorNotification.user_id == current_user.id,
+            DonorNotification.is_read.is_(False),
+        )
+        .count()
+    )
+    return {"unread_count": unread_count}
+
+
 @router.patch("/notifications/read-all")
 def mark_all_notifications_as_read(
-    verified_profile: DonorProfile = Depends(require_verified_donor),
+    current_user: User = Depends(get_current_user),
     donor_db: Session = Depends(get_donor_db),
 ):
     now = datetime.now(UTC)
     updated_count = (
         donor_db.query(DonorNotification)
         .filter(
-            DonorNotification.donor_profile_id == verified_profile.id,
+            DonorNotification.user_id == current_user.id,
             DonorNotification.is_read.is_(False),
         )
         .update(
@@ -243,14 +270,14 @@ def mark_all_notifications_as_read(
 )
 def mark_notification_as_read(
     notification_id: int = Path(..., ge=1, le=9223372036854775807),
-    verified_profile: DonorProfile = Depends(require_verified_donor),
+    current_user: User = Depends(get_current_user),
     donor_db: Session = Depends(get_donor_db),
 ):
     notif = (
         donor_db.query(DonorNotification)
         .filter(
             DonorNotification.id == notification_id,
-            DonorNotification.donor_profile_id == verified_profile.id,
+            DonorNotification.user_id == current_user.id,
         )
         .first()
     )

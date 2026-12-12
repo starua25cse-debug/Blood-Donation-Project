@@ -154,18 +154,18 @@ class NotificationService:
     def send_email(
         to_email: str, subject: str, plain_body: str, html_body: str
     ) -> bool:
-        if not settings.SMTP_HOST or not settings.SMTP_FROM_EMAIL:
-            logger.info("SMTP not configured; skipped email to %s", to_email)
-            return False
-
-        msg = MIMEMultipart("alternative")
-        msg["From"] = settings.SMTP_FROM_EMAIL
-        msg["To"] = to_email
-        msg["Subject"] = subject.replace("\r", " ").replace("\n", " ").strip()
-        msg.attach(MIMEText(plain_body, "plain", "utf-8"))
-        msg.attach(MIMEText(html_body, "html", "utf-8"))
-
         try:
+            if not settings.SMTP_HOST or not settings.SMTP_FROM_EMAIL:
+                logger.info("SMTP not configured; skipped email to %s", to_email)
+                return False
+
+            msg = MIMEMultipart("alternative")
+            msg["From"] = settings.SMTP_FROM_EMAIL
+            msg["To"] = to_email
+            msg["Subject"] = subject.replace("\r", " ").replace("\n", " ").strip()
+            msg.attach(MIMEText(plain_body, "plain", "utf-8"))
+            msg.attach(MIMEText(html_body, "html", "utf-8"))
+
             with smtplib.SMTP(
                 settings.SMTP_HOST, settings.SMTP_PORT, timeout=10
             ) as server:
@@ -175,7 +175,7 @@ class NotificationService:
                     server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
                 server.send_message(msg)
             return True
-        except Exception as exc: #noqa BLE001
+        except Exception as exc:  # noqa BLE001
             logger.warning("Failed to send email to %s: %s", to_email, exc)
             return False
 

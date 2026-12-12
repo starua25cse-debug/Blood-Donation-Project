@@ -1,5 +1,6 @@
 import React from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
+import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeftRight,
   ChevronRight,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import { Navbar } from "./Navbar";
 import { Footer } from "./Footer";
+import { fetchAdminDashboardStats } from "../../api/admin";
 import { useAuth } from "../../context/useAuth";
 
 const SEGMENT_LABELS: Record<string, string> = {
@@ -56,6 +58,14 @@ export const DashboardLayout: React.FC<{ adminMode?: boolean }> = ({
   const { isAdmin } = useAuth();
   const location = useLocation();
   const pathSegments = location.pathname.split("/").filter(Boolean);
+
+  const { data: adminStats } = useQuery({
+    queryKey: ["admin-stats"],
+    enabled: isAdmin,
+    refetchInterval: 60_000,
+    queryFn: fetchAdminDashboardStats,
+  });
+  const pendingAppsCount = adminStats?.donors?.pending_applications ?? 0;
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     `flex items-center gap-2.5 h-9 px-3 rounded-lg text-sm transition-all duration-200 whitespace-nowrap ${
@@ -134,6 +144,8 @@ export const DashboardLayout: React.FC<{ adminMode?: boolean }> = ({
         <div className="flex items-center gap-2 pb-1">
           {links.map((item) => {
             const Icon = item.icon;
+            const showPendingBadge =
+              item.to === "/admin/applications" && pendingAppsCount > 0;
             return (
               <NavLink
                 key={item.to}
@@ -143,6 +155,11 @@ export const DashboardLayout: React.FC<{ adminMode?: boolean }> = ({
               >
                 <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
                 <span>{item.label}</span>
+                {showPendingBadge && (
+                  <span className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-red-600 text-white leading-none">
+                    {pendingAppsCount > 99 ? "99+" : pendingAppsCount}
+                  </span>
+                )}
               </NavLink>
             );
           })}
@@ -169,6 +186,8 @@ export const DashboardLayout: React.FC<{ adminMode?: boolean }> = ({
               <nav className="space-y-1">
                 {links.map((item) => {
                   const Icon = item.icon;
+                  const showPendingBadge =
+                    item.to === "/admin/applications" && pendingAppsCount > 0;
                   return (
                     <NavLink
                       key={item.to}
@@ -177,7 +196,12 @@ export const DashboardLayout: React.FC<{ adminMode?: boolean }> = ({
                       className={linkClass}
                     >
                       <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-                      <span>{item.label}</span>
+                      <span className="flex-1">{item.label}</span>
+                      {showPendingBadge && (
+                        <span className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-red-600 text-white leading-none">
+                          {pendingAppsCount > 99 ? "99+" : pendingAppsCount}
+                        </span>
+                      )}
                     </NavLink>
                   );
                 })}
@@ -197,7 +221,14 @@ export const DashboardLayout: React.FC<{ adminMode?: boolean }> = ({
                     />
                     {adminMode ? "Member Dashboard" : "Admin Console"}
                   </span>
-                  <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
+                  <span className="inline-flex items-center gap-1.5">
+                    {!adminMode && pendingAppsCount > 0 && (
+                      <span className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-red-600 text-white leading-none">
+                        {pendingAppsCount > 99 ? "99+" : pendingAppsCount}
+                      </span>
+                    )}
+                    <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
+                  </span>
                 </Link>
               </div>
             )}

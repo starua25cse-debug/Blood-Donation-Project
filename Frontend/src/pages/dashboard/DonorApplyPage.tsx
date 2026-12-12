@@ -1,10 +1,19 @@
 import React, { useEffect } from "react";
+import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import toast from "react-hot-toast";
-import { CheckCircle2, Clock, UserCheck, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  ShieldCheck,
+  UserCheck,
+  XCircle,
+} from "lucide-react";
 import { apiClient, getApiErrorMessage } from "../../api/client";
 import { useAuth } from "../../context/useAuth";
 import { BLOOD_GROUPS, type DonorApplicationResponse } from "../../types/api";
@@ -137,6 +146,26 @@ export const DonorApplyPage: React.FC = () => {
   });
 
   useEffect(() => {
+    if (existingApp?.status === "rejected") {
+      reset({
+        full_name: existingApp.full_name,
+        blood_group: existingApp.blood_group,
+        mobile_number: existingApp.mobile_number,
+        phone_number: existingApp.phone_number ?? "",
+        nid_number: "",
+        education_institution: existingApp.education_institution,
+        date_of_birth: existingApp.date_of_birth ?? "",
+        weight_kg:
+          existingApp.weight_kg !== null && existingApp.weight_kg !== undefined
+            ? String(existingApp.weight_kg)
+            : "",
+        present_address: existingApp.present_address,
+        permanent_address: existingApp.permanent_address,
+        last_donation_date: existingApp.last_donation_date ?? "",
+        medical_notes: existingApp.medical_notes ?? "",
+      });
+      return;
+    }
     if (user && !existingApp) {
       reset((prev) => ({
         ...prev,
@@ -190,6 +219,12 @@ export const DonorApplyPage: React.FC = () => {
     );
   }
 
+  const isApproved =
+    existingApp?.status === "approved" || Boolean(user?.is_verified);
+  const isPending = !isApproved && existingApp?.status === "pending";
+  const isRejected = !isApproved && existingApp?.status === "rejected";
+  const showApplicationForm = !isApproved && !isPending;
+
   return (
     <div className="space-y-6">
       <div>
@@ -201,36 +236,103 @@ export const DonorApplyPage: React.FC = () => {
         </p>
       </div>
 
-      {existingApp && (
+      {isApproved && (
+        <div className="surface-card rounded-2xl p-6 border border-emerald-200/80 bg-white space-y-5 shadow-[0_2px_12px_-4px_rgba(24,24,27,0.05)]">
+          <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-zinc-100">
+            <div className="flex items-start gap-3">
+              <span className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200/80 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </span>
+              <div>
+                <h2 className="text-base font-semibold text-zinc-900">
+                  Verified Emergency Donor Active
+                </h2>
+                <p className="text-xs text-zinc-600 mt-0.5">
+                  Your donor profile is approved and active in the Emergency
+                  Donors directory.
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Verified Donor
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+            <div>
+              <span className="text-xs text-zinc-500 block">Donor Name</span>
+              <span className="font-medium text-zinc-900">
+                {existingApp?.full_name ||
+                  `${user?.first_name ?? ""} ${user?.last_name ?? ""}`.trim()}
+              </span>
+            </div>
+            <div>
+              <span className="text-xs text-zinc-500 block">Blood Group</span>
+              <span className="font-mono-num font-semibold text-red-700">
+                {existingApp?.blood_group || user?.blood_group}
+              </span>
+            </div>
+            <div>
+              <span className="text-xs text-zinc-500 block">Approved On</span>
+              <span className="font-mono-num text-zinc-800">
+                {existingApp?.reviewed_at
+                  ? new Date(existingApp.reviewed_at).toLocaleDateString()
+                  : existingApp?.created_at
+                    ? new Date(existingApp.created_at).toLocaleDateString()
+                    : "Active"}
+              </span>
+            </div>
+          </div>
+
+          {existingApp?.admin_note && (
+            <div className="rounded-xl bg-emerald-50/50 border border-emerald-200/70 p-3.5 text-xs text-zinc-700">
+              <strong className="font-medium text-zinc-900">Admin note:</strong>{" "}
+              {existingApp.admin_note}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <Link
+              to="/donors"
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-sm transition-colors"
+            >
+              View Emergency Donors
+              <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+            <Link
+              to="/dashboard/profile"
+              className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl border border-zinc-200 bg-white hover:bg-stone-50 text-zinc-700 text-xs font-medium transition-colors"
+            >
+              Update Profile &amp; Availability
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {isPending && existingApp && (
         <div className="surface-card rounded-2xl p-5 sm:p-6 space-y-4 shadow-[0_2px_12px_-4px_rgba(24,24,27,0.05)]">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-100">
-            <div>
-              <h2 className="text-base font-semibold text-zinc-900">
-                Application Status
-              </h2>
-              <p className="text-xs text-zinc-500 font-mono-num mt-0.5">
-                Submitted{" "}
-                {new Date(existingApp.created_at).toLocaleDateString()}
-              </p>
+            <div className="flex items-start gap-3">
+              <span className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 border border-amber-200/80 flex items-center justify-center shrink-0">
+                <Clock className="w-4 h-4" />
+              </span>
+              <div>
+                <h2 className="text-base font-semibold text-zinc-900">
+                  Application Under Review
+                </h2>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Submitted{" "}
+                  <span className="font-mono-num">
+                    {new Date(existingApp.created_at).toLocaleDateString()}
+                  </span>{" "}
+                  · An administrator is verifying your details. Duplicate
+                  submissions are disabled while pending.
+                </p>
+              </div>
             </div>
-            <span
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium capitalize border ${
-                existingApp.status === "approved"
-                  ? "bg-emerald-50 text-emerald-700 border-emerald-200/80"
-                  : existingApp.status === "rejected"
-                    ? "bg-red-50 text-red-700 border-red-200/80"
-                    : "bg-amber-50 text-amber-800 border-amber-200/80"
-              }`}
-            >
-              {existingApp.status === "approved" && (
-                <CheckCircle2 className="w-3.5 h-3.5" />
-              )}
-              {existingApp.status === "pending" && (
-                <Clock className="w-3.5 h-3.5" />
-              )}
-              {existingApp.status === "rejected" && (
-                <XCircle className="w-3.5 h-3.5" />
-              )}
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium capitalize border bg-amber-50 text-amber-800 border-amber-200/80">
+              <Clock className="w-3.5 h-3.5" />
               {existingApp.status}
             </span>
           </div>
@@ -261,17 +363,51 @@ export const DonorApplyPage: React.FC = () => {
               </span>
             </div>
           </div>
+        </div>
+      )}
+
+      {isRejected && existingApp && (
+        <div
+          role="alert"
+          className="surface-card rounded-2xl p-5 sm:p-6 border border-red-200 bg-red-50/40 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-lg bg-red-100 text-red-700 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-4 h-4" />
+              </span>
+              <div>
+                <h2 className="text-sm font-semibold text-red-900">
+                  Previous Application Rejected
+                </h2>
+                <p className="text-xs text-red-700">
+                  Reviewed{" "}
+                  {existingApp.reviewed_at
+                    ? new Date(existingApp.reviewed_at).toLocaleDateString()
+                    : new Date(existingApp.created_at).toLocaleDateString()}{" "}
+                  · Review the feedback below, correct your details, and
+                  re-submit.
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 border border-red-200">
+              <XCircle className="w-3.5 h-3.5" />
+              Rejected
+            </span>
+          </div>
 
           {existingApp.admin_note && (
-            <div className="rounded-xl bg-stone-50 border border-zinc-200/90 p-3.5 text-xs text-zinc-700">
-              <strong className="font-medium text-zinc-900">Admin note:</strong>{" "}
+            <div className="rounded-xl bg-white border border-red-200/90 p-3.5 text-xs text-zinc-800">
+              <strong className="font-semibold text-red-800">
+                Rejection reason / admin note:
+              </strong>{" "}
               {existingApp.admin_note}
             </div>
           )}
         </div>
       )}
 
-      {!user?.is_verified && existingApp?.status !== "pending" && (
+      {showApplicationForm && (
         <div className="surface-card rounded-2xl p-6 space-y-5 shadow-[0_2px_12px_-4px_rgba(24,24,27,0.05)]">
           <div className="flex items-start gap-3 pb-4 border-b border-zinc-100">
             <span className="w-9 h-9 rounded-xl bg-red-50 text-red-600 border border-red-200/80 flex items-center justify-center shrink-0">

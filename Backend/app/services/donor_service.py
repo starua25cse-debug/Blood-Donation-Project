@@ -45,19 +45,23 @@ class DonorService:
                 detail="You are already an approved and verified donor.",
             )
 
-        existing_pending = (
+        latest_application = (
             donor_db.query(DonorApplication)
-            .filter(
-                DonorApplication.user_id == current_user.id,
-                DonorApplication.status == "pending",
-            )
+            .filter(DonorApplication.user_id == current_user.id)
+            .order_by(DonorApplication.created_at.desc(), DonorApplication.id.desc())
             .first()
         )
-        if existing_pending:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="You already have a pending donor application under admin review.",
-            )
+        if latest_application:
+            if latest_application.status == "pending":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="You already have a pending donor application under admin review.",
+                )
+            if latest_application.status == "approved":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Your donor application has already been approved.",
+                )
 
         app_record = DonorApplication(
             user_id=current_user.id,

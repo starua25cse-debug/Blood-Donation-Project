@@ -1,5 +1,6 @@
 from datetime import date
 import html
+import logging
 from typing import List, Literal, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Path, Query, status
 from sqlalchemy.orm import Session
@@ -8,7 +9,8 @@ from app.api.v1.deps import normalize_blood_group_query, require_admin
 from app.core.database import get_db
 from app.core.donor_database import get_donor_db
 from app.core.receiver_database import get_receiver_db
-from app.models.donor_profile import DonorApplication
+from app.core.time_utils import dhaka_today
+from app.models.donor_profile import DonorApplication, DonorNotification, DonorProfile
 from app.models.user import User
 from app.schemas.admin import (
     AdminBloodRequestListResponse,
@@ -30,6 +32,7 @@ from app.services.donor_service import DonorService
 from app.services.notification_service import NotificationService
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
+logger = logging.getLogger(__name__)
 
 
 @router.post(
@@ -292,6 +295,68 @@ def review_donor_application(
     )
 
     applicant = db.query(User).filter(User.id == updated_app.user_id).first()
+
+    donor_profile = (
+        donor_db.query(DonorProfile)
+        .filter(DonorProfile.user_id == updated_app.user_id)
+        .first()
+        if updated_app.status == "approved"
+        else None
+    )
+    if updated_app.status == "approved":
+        notif_title = "Donor Application Approved"
+        notif_message = (
+            "Congratulations! Your donor verification application has been approved. "
+            "You are now listed as a verified emergency donor."
+            + (
+                f"\n\nAdmin Note: {updated_app.admin_note}"
+                if updated_app.admin_note
+                else ""
+            )
+        )
+    else:
+        notif_title = "Donor Application Rejected"
+        notif_message = (
+            "Your donor verification application could not be approved at this time."
+            + (
+                f"\n\nReason: {updated_app.admin_note}"
+                if updated_app.admin_note
+                else ""
+            )
+            + "\n\nYou may update your details and submit a new application."
+        )
+
+    try:
+        decision_notif = DonorNotification(
+            donor_profile_id=donor_profile.id if donor_profile else 0,
+            user_id=updated_app.user_id,
+            blood_request_id=0,
+            title=notif_title,
+            blood_group=updated_app.blood_group,
+            urgency="normal",
+            patient_name=updated_app.full_name,
+            patient_age=0,
+            medical_condition=f"application_{updated_app.status}",
+            hospital_name="LifeDrop Admin Review",
+            hospital_address=updated_app.present_address,
+            ward_or_cabin=updated_app.admin_note,
+            units_needed=1,
+            needed_date=dhaka_today(),
+            contact_person="LifeDrop Administration",
+            contact_phone=updated_app.mobile_number,
+            message=notif_message,
+            email_sent=False,
+            is_read=False,
+        )
+        donor_db.add(decision_notif)
+        donor_db.commit()
+    except Exception:  # noqa BLE001
+        donor_db.rollback()
+        logger.exception(
+            "Failed to create in-app decision notification for application_id=%s",
+            updated_app.id,
+        )
+
     if applicant and applicant.email:
         safe_name = html.escape(updated_app.full_name)
         safe_note = html.escape(updated_app.admin_note or "")
@@ -333,13 +398,19 @@ def review_donor_application(
                 f"<p>You may submit a new application after addressing the issue above.</p>"
             )
 
-        background_tasks.add_task(
-            NotificationService.send_email,
-            applicant.email,
-            subject,
-            plain_body,
-            html_body,
-        )
+        try:
+            background_tasks.add_task(
+                NotificationService.send_email,
+                applicant.email,
+                subject,
+                plain_body,
+                html_body,
+            )
+        except Exception:  # noqa BLE001
+            logger.exception(
+                "Failed to queue decision email for application_id=%s",
+                updated_app.id,
+            )
 
     result = DonorApplicationAdminResponse.model_validate(updated_app)
     result.email = applicant.email if applicant else None
