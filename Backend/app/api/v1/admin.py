@@ -245,12 +245,26 @@ def list_donor_applications(
         None, description="pending | approved | rejected"
     ),
     _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
     donor_db: Session = Depends(get_donor_db),
 ):
     query = donor_db.query(DonorApplication)
     if status_filter:
         query = query.filter(DonorApplication.status == status_filter.strip().lower())
-    return query.order_by(DonorApplication.created_at.desc()).all()
+    applications = query.order_by(DonorApplication.created_at.desc()).all()
+    if not applications:
+        return []
+
+    user_ids = {app.user_id for app in applications}
+    email_by_user_id = dict(
+        db.query(User.id, User.email).filter(User.id.in_(user_ids)).all()
+    )
+    results: List[DonorApplicationAdminResponse] = []
+    for app in applications:
+        item = DonorApplicationAdminResponse.model_validate(app)
+        item.email = email_by_user_id.get(app.user_id)
+        results.append(item)
+    return results
 
 
 @router.patch(
@@ -327,7 +341,9 @@ def review_donor_application(
             html_body,
         )
 
-    return updated_app
+    result = DonorApplicationAdminResponse.model_validate(updated_app)
+    result.email = applicant.email if applicant else None
+    return result
 
 
 @router.get("/dashboard/stats")

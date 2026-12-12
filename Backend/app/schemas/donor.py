@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Literal
+from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.time_utils import UtcDatetime, dhaka_today
@@ -76,6 +76,7 @@ class DonorApplicationResponse(BaseModel):
     reviewed_by_admin_id: int | None
     created_at: UtcDatetime
     reviewed_at: UtcDatetime | None
+    email: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -108,6 +109,7 @@ class DonorApplicationAdminResponse(BaseModel):
     reviewed_by_admin_id: int | None
     created_at: UtcDatetime
     reviewed_at: UtcDatetime | None
+    email: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 

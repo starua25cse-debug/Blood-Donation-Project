@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 import {
@@ -230,7 +231,7 @@ export const AdminApplicationsPage: React.FC = () => {
       if (statusFilter !== "ALL" && a.status !== statusFilter) return false;
       if (q) {
         const hay =
-          `${a.full_name} ${a.username} ${a.mobile_number} ${a.education_institution} ${a.blood_group}`.toLowerCase();
+          `${a.full_name} ${a.username} ${a.email ?? ""} ${a.mobile_number} ${a.education_institution} ${a.blood_group}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -564,279 +565,282 @@ export const AdminApplicationsPage: React.FC = () => {
         )}
       </div>
 
-      {selectedApp && selectedCooldown && (
-        <div
-          className="fixed inset-0 z-50 flex justify-end"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="review-drawer-title"
-        >
+      {selectedApp &&
+        selectedCooldown &&
+        typeof document !== "undefined" &&
+        createPortal(
           <div
-            className="fixed inset-0 bg-zinc-950/35 backdrop-blur-[1px] animate-backdrop-enter"
-            onClick={() => {
-              if (!reviewMutation.isPending) closeDrawer();
-            }}
-          />
+            className="fixed inset-0 z-50 flex justify-end"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="review-drawer-title"
+          >
+            <div
+              className="fixed inset-0 bg-zinc-950/35 backdrop-blur-[1px] animate-backdrop-enter"
+              onClick={() => {
+                if (!reviewMutation.isPending) closeDrawer();
+              }}
+            />
 
-          <aside className="relative z-10 w-full max-w-lg h-full bg-white border-l border-zinc-200 shadow-2xl flex flex-col animate-drawer-enter">
-            {/* Sticky Header */}
-            <header className="shrink-0 px-6 py-4 border-b border-zinc-200 bg-white flex items-start justify-between gap-4">
-              <div className="space-y-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-red-50 text-red-700 border border-red-200/70 text-[11px] font-semibold tracking-wide uppercase">
-                    Application #{selectedApp.id}
-                  </span>
-                  <StatusBadge status={selectedApp.status} />
-                </div>
-                <div className="flex items-center gap-2.5 pt-0.5">
-                  <h2
-                    id="review-drawer-title"
-                    className="text-lg font-semibold text-zinc-900 truncate"
-                  >
-                    {selectedApp.full_name}
-                  </h2>
-                  <BloodGroupBadge group={selectedApp.blood_group} size="sm" />
-                </div>
-                <p className="text-xs text-zinc-500">
-                  @{selectedApp.username} · User #{selectedApp.user_id}
-                </p>
-              </div>
-
-              <button
-                type="button"
-                disabled={reviewMutation.isPending}
-                onClick={closeDrawer}
-                aria-label="Close review drawer"
-                className="p-2 rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-stone-100 disabled:opacity-50 cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </header>
-
-            {/* Scrollable Body */}
-            <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5 bg-stone-50/40">
-              {/* Section (a): Identity & Click-to-Reveal Full NID */}
-              <section
-                aria-labelledby="section-identity"
-                className="rounded-2xl border border-zinc-200/90 bg-white p-4 space-y-3.5"
-              >
-                <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-100">
-                  <div className="flex items-center gap-2">
-                    <span className="w-7 h-7 rounded-lg bg-red-50 text-red-600 flex items-center justify-center">
-                      <ShieldCheck className="w-4 h-4" />
+            <aside className="relative z-10 w-full max-w-2xl h-dvh bg-white border-l border-zinc-200 shadow-2xl flex flex-col animate-drawer-enter">
+              {/* Sticky Header */}
+              <header className="shrink-0 px-6 py-4 border-b border-zinc-200 bg-white flex items-start justify-between gap-4">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-red-50 text-red-700 border border-red-200/70 text-[11px] font-semibold tracking-wide uppercase">
+                      Application #{selectedApp.id}
                     </span>
-                    <h3
-                      id="section-identity"
-                      className="text-sm font-semibold text-zinc-900"
+                    <StatusBadge status={selectedApp.status} />
+                  </div>
+                  <div className="flex items-center gap-2.5 pt-0.5">
+                    <h2
+                      id="review-drawer-title"
+                      className="text-lg font-semibold text-zinc-900 truncate"
                     >
-                      Identity &amp; NID Verification
-                    </h3>
+                      {selectedApp.full_name}
+                    </h2>
+                    <BloodGroupBadge group={selectedApp.blood_group} size="sm" />
                   </div>
+                  <p className="text-xs text-zinc-500">
+                    @{selectedApp.username} · User #{selectedApp.user_id}
+                    {selectedApp.email ? ` · ${selectedApp.email}` : ""}
+                  </p>
                 </div>
 
-                {/* Click-to-Reveal NID Box */}
-                <div className="rounded-xl border border-zinc-200/80 bg-stone-50/70 px-3.5 py-2.5 flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
-                      National ID (NID)
-                    </p>
-                    <p className="font-mono-num text-sm font-semibold text-zinc-900 mt-0.5 select-all">
-                      {drawerNidRevealed
-                        ? selectedApp.nid_number
-                        : maskNidNumber(selectedApp.nid_number)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setDrawerNidRevealed((prev) => !prev)}
-                    aria-pressed={drawerNidRevealed}
-                    className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-                      drawerNidRevealed
-                        ? "bg-zinc-900 text-white border-zinc-900"
-                        : "bg-white text-zinc-700 border-zinc-200 hover:border-red-300 hover:text-red-700"
-                    }`}
-                  >
-                    {drawerNidRevealed ? (
-                      <>
-                        <EyeOff className="w-3.5 h-3.5" />
-                        Hide NID
-                      </>
-                    ) : (
-                      <>
-                        <Eye className="w-3.5 h-3.5" />
-                        Reveal Full NID
-                      </>
-                    )}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  disabled={reviewMutation.isPending}
+                  onClick={closeDrawer}
+                  aria-label="Close review drawer"
+                  className="p-2 rounded-xl text-zinc-400 hover:text-zinc-700 hover:bg-stone-100 disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </header>
 
-                <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 text-xs">
-                  <div>
-                    <dt className="text-zinc-500">Mobile Number</dt>
-                    <dd className="font-mono-num font-medium text-zinc-900 mt-0.5">
-                      {selectedApp.mobile_number}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Secondary Phone</dt>
-                    <dd className="font-mono-num font-medium text-zinc-900 mt-0.5">
-                      {selectedApp.phone_number || "Not provided"}
-                    </dd>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <dt className="text-zinc-500">Institution</dt>
-                    <dd className="font-medium text-zinc-900 mt-0.5">
-                      {selectedApp.education_institution}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Present Address</dt>
-                    <dd className="text-zinc-800 mt-0.5 leading-relaxed">
-                      {selectedApp.present_address}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Permanent Address</dt>
-                    <dd className="text-zinc-800 mt-0.5 leading-relaxed">
-                      {selectedApp.permanent_address}
-                    </dd>
-                  </div>
-                </dl>
-              </section>
-
-              {/* Section (b): Clinical & 90-Day Cooldown Eligibility */}
-              <section
-                aria-labelledby="section-clinical"
-                className="rounded-2xl border border-zinc-200/90 bg-white p-4 space-y-3.5"
-              >
-                <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-100">
-                  <div className="flex items-center gap-2">
-                    <span className="w-7 h-7 rounded-lg bg-red-50 text-red-600 flex items-center justify-center">
-                      <HeartPulse className="w-4 h-4" />
-                    </span>
-                    <h3
-                      id="section-clinical"
-                      className="text-sm font-semibold text-zinc-900"
-                    >
-                      Clinical &amp; 90-Day Cooldown Eligibility
-                    </h3>
-                  </div>
-
-                  {selectedCooldown.canDonateNow ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/80">
-                      <CheckCircle2 className="w-3 h-3" />
-                      Eligible Now
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200/80">
-                      <Clock className="w-3 h-3" />
-                      {selectedCooldown.daysRemaining}d cooldown
-                    </span>
-                  )}
-                </div>
-
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
-                  <div>
-                    <dt className="text-zinc-500">Blood Group</dt>
-                    <dd className="mt-1">
-                      <BloodGroupBadge
-                        group={selectedApp.blood_group}
-                        size="sm"
-                      />
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Weight</dt>
-                    <dd className="font-mono-num font-medium text-zinc-900 mt-1 flex items-center gap-1.5">
-                      <span>
-                        {selectedApp.weight_kg !== null
-                          ? `${selectedApp.weight_kg} kg`
-                          : "Not provided"}
+              {/* Scrollable Body */}
+              <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4 bg-stone-50/40">
+                {/* Section (a): Identity & Click-to-Reveal Full NID */}
+                <section
+                  aria-labelledby="section-identity"
+                  className="rounded-2xl border border-zinc-200/90 bg-white p-5 space-y-4"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-zinc-100">
+                    <div className="flex items-center gap-2">
+                      <span className="w-7 h-7 rounded-lg bg-red-50 text-red-600 flex items-center justify-center">
+                        <ShieldCheck className="w-4 h-4" />
                       </span>
-                      {selectedApp.weight_kg !== null &&
-                        selectedApp.weight_kg < 50 && (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px]">
-                            &lt; 50 kg
-                          </span>
-                        )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Date of Birth / Age</dt>
-                    <dd className="font-mono-num font-medium text-zinc-900 mt-0.5">
-                      {selectedApp.date_of_birth
-                        ? `${formatDateOnly(selectedApp.date_of_birth)}${
-                            selectedAge !== null ? ` (${selectedAge} yrs)` : ""
-                          }`
-                        : "Not provided"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-zinc-500">Last Donation Date</dt>
-                    <dd className="font-mono-num font-medium text-zinc-900 mt-0.5">
-                      {selectedApp.last_donation_date
-                        ? formatDateOnly(selectedApp.last_donation_date)
-                        : "No prior donation"}
-                    </dd>
-                  </div>
-                  {selectedCooldown.nextEligibleDate && (
-                    <div className="col-span-2 rounded-xl bg-stone-50 border border-zinc-200/70 px-3 py-2 flex items-center justify-between gap-2">
-                      <span className="text-zinc-600">
-                        90-Day Cooldown Window
-                      </span>
-                      <span className="font-mono-num font-medium text-zinc-900">
-                        {selectedCooldown.canDonateNow
-                          ? `Cleared (${formatDateOnly(selectedCooldown.nextEligibleDate)})`
-                          : `Eligible ${formatDateOnly(selectedCooldown.nextEligibleDate)} (${selectedCooldown.daysRemaining}d left)`}
-                      </span>
+                      <h3
+                        id="section-identity"
+                        className="text-sm font-semibold text-zinc-900"
+                      >
+                        Identity &amp; NID Verification
+                      </h3>
                     </div>
-                  )}
-                  <div className="col-span-2">
-                    <dt className="text-zinc-500">Medical Notes</dt>
-                    <dd className="text-zinc-800 mt-0.5 leading-relaxed bg-stone-50/70 rounded-xl border border-zinc-100 px-3 py-2">
-                      {selectedApp.medical_notes || "None reported"}
-                    </dd>
                   </div>
-                </dl>
-              </section>
 
-              {/* Section (c): Application Timeline */}
-              <section
-                aria-labelledby="section-timeline"
-                className="rounded-2xl border border-zinc-200/90 bg-white p-4 space-y-3"
-              >
-                <div className="flex items-center gap-2 pb-2 border-b border-zinc-100">
-                  <span className="w-7 h-7 rounded-lg bg-red-50 text-red-600 flex items-center justify-center">
-                    <CalendarClock className="w-4 h-4" />
-                  </span>
-                  <h3
-                    id="section-timeline"
-                    className="text-sm font-semibold text-zinc-900"
-                  >
-                    Application Timeline
-                  </h3>
-                </div>
+                  {/* Click-to-Reveal NID Box */}
+                  <div className="rounded-xl border border-zinc-200/80 bg-stone-50/70 px-4 py-3 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+                        National ID (NID)
+                      </p>
+                      <p className="font-mono-num text-sm font-semibold text-zinc-900 mt-0.5 select-all">
+                        {drawerNidRevealed
+                          ? selectedApp.nid_number
+                          : maskNidNumber(selectedApp.nid_number)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDrawerNidRevealed((prev) => !prev)}
+                      aria-pressed={drawerNidRevealed}
+                      className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                        drawerNidRevealed
+                          ? "bg-zinc-900 text-white border-zinc-900"
+                          : "bg-white text-zinc-700 border-zinc-200 hover:border-red-300 hover:text-red-700"
+                      }`}
+                    >
+                      {drawerNidRevealed ? (
+                        <>
+                          <EyeOff className="w-3.5 h-3.5" />
+                          Hide NID
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="w-3.5 h-3.5" />
+                          Reveal Full NID
+                        </>
+                      )}
+                    </button>
+                  </div>
 
-                <ol className="space-y-3 text-xs">
-                  <li className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-2.5">
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3.5 text-xs">
+                    <div>
+                      <dt className="text-zinc-500">Email Address</dt>
+                      <dd className="font-medium text-zinc-900 mt-0.5 break-all">
+                        {selectedApp.email || "Not provided"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-zinc-500">Mobile Number</dt>
+                      <dd className="font-mono-num font-medium text-zinc-900 mt-0.5">
+                        {selectedApp.mobile_number ||
+                          selectedApp.phone_number ||
+                          "Not provided"}
+                      </dd>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <dt className="text-zinc-500">Institution</dt>
+                      <dd className="font-medium text-zinc-900 mt-0.5">
+                        {selectedApp.education_institution}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-zinc-500">Present Address</dt>
+                      <dd className="text-zinc-800 mt-0.5 leading-relaxed">
+                        {selectedApp.present_address}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-zinc-500">Permanent Address</dt>
+                      <dd className="text-zinc-800 mt-0.5 leading-relaxed">
+                        {selectedApp.permanent_address}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+
+                {/* Section (b): Clinical & 90-Day Cooldown Eligibility */}
+                <section
+                  aria-labelledby="section-clinical"
+                  className="rounded-2xl border border-zinc-200/90 bg-white p-5 space-y-4"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-zinc-100">
+                    <div className="flex items-center gap-2">
+                      <span className="w-7 h-7 rounded-lg bg-red-50 text-red-600 flex items-center justify-center">
+                        <HeartPulse className="w-4 h-4" />
+                      </span>
+                      <h3
+                        id="section-clinical"
+                        className="text-sm font-semibold text-zinc-900"
+                      >
+                        Clinical &amp; 90-Day Cooldown Eligibility
+                      </h3>
+                    </div>
+
+                    {selectedCooldown.canDonateNow ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Eligible Now
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200/80">
+                        <Clock className="w-3 h-3" />
+                        {selectedCooldown.daysRemaining}d cooldown
+                      </span>
+                    )}
+                  </div>
+
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3.5 text-xs">
+                    <div>
+                      <dt className="text-zinc-500">Blood Group</dt>
+                      <dd className="mt-1">
+                        <BloodGroupBadge
+                          group={selectedApp.blood_group}
+                          size="sm"
+                        />
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-zinc-500">Weight</dt>
+                      <dd className="font-mono-num font-medium text-zinc-900 mt-1 flex items-center gap-1.5">
+                        <span>
+                          {selectedApp.weight_kg !== null
+                            ? `${selectedApp.weight_kg} kg`
+                            : "Not provided"}
+                        </span>
+                        {selectedApp.weight_kg !== null &&
+                          selectedApp.weight_kg < 50 && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px]">
+                              &lt; 50 kg
+                            </span>
+                          )}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-zinc-500">Date of Birth / Age</dt>
+                      <dd className="font-mono-num font-medium text-zinc-900 mt-0.5">
+                        {selectedApp.date_of_birth
+                          ? `${formatDateOnly(selectedApp.date_of_birth)}${
+                              selectedAge !== null ? ` (${selectedAge} yrs)` : ""
+                            }`
+                          : "Not provided"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-zinc-500">Last Donation Date</dt>
+                      <dd className="font-mono-num font-medium text-zinc-900 mt-0.5">
+                        {selectedApp.last_donation_date
+                          ? formatDateOnly(selectedApp.last_donation_date)
+                          : "No prior donation"}
+                      </dd>
+                    </div>
+                    {selectedCooldown.nextEligibleDate && (
+                      <div className="sm:col-span-2 rounded-xl bg-stone-50 border border-zinc-200/70 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                        <span className="text-zinc-600">
+                          90-Day Cooldown Window
+                        </span>
+                        <span className="font-mono-num font-medium text-zinc-900">
+                          {selectedCooldown.canDonateNow
+                            ? `Cleared (${formatDateOnly(selectedCooldown.nextEligibleDate)})`
+                            : `Eligible ${formatDateOnly(selectedCooldown.nextEligibleDate)} (${selectedCooldown.daysRemaining}d left)`}
+                        </span>
+                      </div>
+                    )}
+                    <div className="sm:col-span-2">
+                      <dt className="text-zinc-500">Medical Notes</dt>
+                      <dd className="text-zinc-800 mt-0.5 leading-relaxed bg-stone-50/70 rounded-xl border border-zinc-100 px-3.5 py-2.5">
+                        {selectedApp.medical_notes || "None reported"}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+
+                {/* Section (c): Application Timeline */}
+                <section
+                  aria-labelledby="section-timeline"
+                  className="rounded-2xl border border-zinc-200/90 bg-white p-5 space-y-3.5"
+                >
+                  <div className="flex items-center gap-2 pb-2.5 border-b border-zinc-100">
+                    <span className="w-7 h-7 rounded-lg bg-red-50 text-red-600 flex items-center justify-center">
+                      <CalendarClock className="w-4 h-4" />
+                    </span>
+                    <h3
+                      id="section-timeline"
+                      className="text-sm font-semibold text-zinc-900"
+                    >
+                      Application Timeline
+                    </h3>
+                  </div>
+
+                  <ol className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                    <li className="rounded-xl bg-stone-50/70 border border-zinc-100 px-3.5 py-2.5 flex items-start gap-2.5">
                       <span className="mt-1 w-2 h-2 rounded-full bg-red-600 shrink-0" />
                       <div>
                         <p className="font-medium text-zinc-900">
                           Application Submitted
                         </p>
-                        <p className="text-zinc-500">
+                        <p className="font-mono-num text-zinc-600 mt-0.5">
+                          {formatDateTime(selectedApp.created_at)}
+                        </p>
+                        <p className="text-zinc-500 mt-0.5">
                           Applicant @{selectedApp.username}
                         </p>
                       </div>
-                    </div>
-                    <span className="font-mono-num text-zinc-600 text-right shrink-0">
-                      {formatDateTime(selectedApp.created_at)}
-                    </span>
-                  </li>
+                    </li>
 
-                  <li className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-2.5">
+                    <li className="rounded-xl bg-stone-50/70 border border-zinc-100 px-3.5 py-2.5 flex items-start gap-2.5">
                       <span
                         className={`mt-1 w-2 h-2 rounded-full shrink-0 ${
                           selectedApp.status === "approved"
@@ -850,161 +854,161 @@ export const AdminApplicationsPage: React.FC = () => {
                         <p className="font-medium text-zinc-900 capitalize">
                           Review Status: {selectedApp.status}
                         </p>
-                        <p className="text-zinc-500">
+                        <p className="font-mono-num text-zinc-600 mt-0.5">
+                          {selectedApp.reviewed_at
+                            ? formatDateTime(selectedApp.reviewed_at)
+                            : "Pending"}
+                        </p>
+                        <p className="text-zinc-500 mt-0.5">
                           {selectedApp.reviewed_by_admin_id
                             ? `Reviewed by Admin #${selectedApp.reviewed_by_admin_id}`
                             : "Awaiting admin decision"}
                         </p>
                       </div>
-                    </div>
-                    <span className="font-mono-num text-zinc-600 text-right shrink-0">
-                      {selectedApp.reviewed_at
-                        ? formatDateTime(selectedApp.reviewed_at)
-                        : "Pending"}
-                    </span>
-                  </li>
-                </ol>
+                    </li>
+                  </ol>
 
-                {selectedApp.admin_note && (
-                  <div className="rounded-xl bg-stone-50 border border-zinc-200/80 px-3 py-2 text-xs">
-                    <p className="font-medium text-zinc-700">
-                      Recorded Admin Note
-                    </p>
-                    <p className="text-zinc-600 mt-0.5 leading-relaxed">
-                      {selectedApp.admin_note}
-                    </p>
-                  </div>
-                )}
-              </section>
-            </div>
-
-            {/* Sticky Footer */}
-            <footer className="shrink-0 border-t border-zinc-200 bg-white px-6 py-4 space-y-3">
-              {selectedApp.status === "pending" ? (
-                <>
-                  {submitError && (
-                    <div
-                      role="alert"
-                      className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
-                    >
-                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>{submitError}</span>
+                  {selectedApp.admin_note && (
+                    <div className="rounded-xl bg-stone-50 border border-zinc-200/80 px-3.5 py-2.5 text-xs">
+                      <p className="font-medium text-zinc-700">
+                        Recorded Admin Note
+                      </p>
+                      <p className="text-zinc-600 mt-0.5 leading-relaxed">
+                        {selectedApp.admin_note}
+                      </p>
                     </div>
                   )}
+                </section>
+              </div>
 
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="drawer-review-note"
-                      className="block text-xs font-medium text-zinc-800"
-                    >
-                      Review Note / Rejection Reason
-                    </label>
-                    <textarea
-                      ref={noteInputRef}
-                      id="drawer-review-note"
-                      rows={2}
-                      disabled={reviewMutation.isPending}
-                      className={`w-full px-3.5 py-2 rounded-xl border bg-white text-sm text-zinc-900 outline-none transition-all disabled:bg-stone-50 ${
-                        noteError
-                          ? "border-red-500 ring-4 ring-red-500/12"
-                          : "border-zinc-200/90 focus:border-red-600 focus:ring-4 focus:ring-red-500/12"
-                      }`}
-                      placeholder="Optional note for approval, or required reason if rejecting (min 5 chars)"
-                      value={adminNote}
-                      onChange={(e) => {
-                        setAdminNote(e.target.value);
-                        if (noteError) setNoteError(null);
-                        if (submitError) setSubmitError(null);
-                      }}
-                    />
-                    {noteError ? (
-                      <p className="text-xs text-red-600">{noteError}</p>
-                    ) : (
-                      <p className="text-[11px] text-zinc-500">
-                        Optional when approving; required when rejecting.
-                      </p>
+              {/* Sticky Footer */}
+              <footer className="shrink-0 border-t border-zinc-200 bg-white px-6 py-4 space-y-3">
+                {selectedApp.status === "pending" ? (
+                  <>
+                    {submitError && (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+                      >
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>{submitError}</span>
+                      </div>
                     )}
-                  </div>
 
-                  {confirmingReject ? (
-                    <div className="rounded-xl border border-red-200 bg-red-50/80 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                      <p className="text-xs font-medium text-red-800">
-                        Confirm rejecting {selectedApp.full_name}?
-                      </p>
-                      <div className="flex items-center justify-end gap-2 shrink-0">
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="drawer-review-note"
+                        className="block text-xs font-medium text-zinc-800"
+                      >
+                        Review Note / Rejection Reason
+                      </label>
+                      <textarea
+                        ref={noteInputRef}
+                        id="drawer-review-note"
+                        rows={2}
+                        disabled={reviewMutation.isPending}
+                        className={`w-full px-3.5 py-2 rounded-xl border bg-white text-sm text-zinc-900 outline-none transition-all disabled:bg-stone-50 ${
+                          noteError
+                            ? "border-red-500 ring-4 ring-red-500/12"
+                            : "border-zinc-200/90 focus:border-red-600 focus:ring-4 focus:ring-red-500/12"
+                        }`}
+                        placeholder="Optional note for approval, or required reason if rejecting (min 5 chars)"
+                        value={adminNote}
+                        onChange={(e) => {
+                          setAdminNote(e.target.value);
+                          if (noteError) setNoteError(null);
+                          if (submitError) setSubmitError(null);
+                        }}
+                      />
+                      {noteError ? (
+                        <p className="text-xs text-red-600">{noteError}</p>
+                      ) : (
+                        <p className="text-[11px] text-zinc-500">
+                          Optional when approving; required when rejecting.
+                        </p>
+                      )}
+                    </div>
+
+                    {confirmingReject ? (
+                      <div className="rounded-xl border border-red-200 bg-red-50/80 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <p className="text-xs font-medium text-red-800">
+                          Confirm rejecting {selectedApp.full_name}?
+                        </p>
+                        <div className="flex items-center justify-end gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={reviewMutation.isPending}
+                            onClick={() => setConfirmingReject(false)}
+                            className="h-8 px-3 rounded-lg border border-zinc-200 bg-white text-xs font-medium text-zinc-700 hover:bg-stone-50 disabled:opacity-50 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={reviewMutation.isPending}
+                            onClick={handleConfirmReject}
+                            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-medium disabled:opacity-60 cursor-pointer"
+                          >
+                            {reviewMutation.isPending &&
+                              pendingDecision === "rejected" && (
+                                <span className="loading loading-spinner loading-xs" />
+                              )}
+                            Confirm Reject
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2.5">
                         <button
                           type="button"
                           disabled={reviewMutation.isPending}
-                          onClick={() => setConfirmingReject(false)}
-                          className="h-8 px-3 rounded-lg border border-zinc-200 bg-white text-xs font-medium text-zinc-700 hover:bg-stone-50 disabled:opacity-50 cursor-pointer"
+                          onClick={handleRejectIntent}
+                          className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-700 text-xs font-semibold disabled:opacity-50 cursor-pointer"
                         >
-                          Cancel
+                          <X className="w-3.5 h-3.5" />
+                          Reject
                         </button>
+
                         <button
                           type="button"
                           disabled={reviewMutation.isPending}
-                          onClick={handleConfirmReject}
-                          className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-medium disabled:opacity-60 cursor-pointer"
+                          onClick={handleApproveClick}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 h-10 px-5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-sm disabled:opacity-60 cursor-pointer"
                         >
                           {reviewMutation.isPending &&
-                            pendingDecision === "rejected" && (
-                              <span className="loading loading-spinner loading-xs" />
-                            )}
-                          Confirm Reject
+                          pendingDecision === "approved" ? (
+                            <span className="loading loading-spinner loading-xs" />
+                          ) : (
+                            <CheckCircle2 className="w-4 h-4" />
+                          )}
+                          Approve Donor
                         </button>
                       </div>
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-between gap-2.5">
-                      <button
-                        type="button"
-                        disabled={reviewMutation.isPending}
-                        onClick={handleRejectIntent}
-                        className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-700 text-xs font-semibold disabled:opacity-50 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                        Reject
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={reviewMutation.isPending}
-                        onClick={handleApproveClick}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 h-10 px-5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-sm disabled:opacity-60 cursor-pointer"
-                      >
-                        {reviewMutation.isPending &&
-                        pendingDecision === "approved" ? (
-                          <span className="loading loading-spinner loading-xs" />
-                        ) : (
-                          <CheckCircle2 className="w-4 h-4" />
-                        )}
-                        Approve Donor
-                      </button>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-xs text-zinc-600">
-                    This application has already been{" "}
-                    <span className="font-semibold capitalize text-zinc-900">
-                      {selectedApp.status}
-                    </span>
-                    .
-                  </p>
-                  <button
-                    type="button"
-                    onClick={closeDrawer}
-                    className="h-9 px-4 rounded-xl border border-zinc-200 bg-white hover:bg-stone-50 text-xs font-medium text-zinc-700 cursor-pointer"
-                  >
-                    Close
-                  </button>
-                </div>
-              )}
-            </footer>
-          </aside>
-        </div>
-      )}
+                    )}
+                  </>
+                ) : (
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-xs text-zinc-600">
+                      This application has already been{" "}
+                      <span className="font-semibold capitalize text-zinc-900">
+                        {selectedApp.status}
+                      </span>
+                      .
+                    </p>
+                    <button
+                      type="button"
+                      onClick={closeDrawer}
+                      className="h-9 px-4 rounded-xl border border-zinc-200 bg-white hover:bg-stone-50 text-xs font-medium text-zinc-700 cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                )}
+              </footer>
+            </aside>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

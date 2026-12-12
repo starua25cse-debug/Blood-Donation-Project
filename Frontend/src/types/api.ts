@@ -241,6 +241,7 @@ export interface DonorApplicationResponse {
   reviewed_by_admin_id: number | null;
   created_at: string;
   reviewed_at: string | null;
+  email?: string | null;
 }
 
 export interface EmergencyDonorItem {
