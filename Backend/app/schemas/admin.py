@@ -33,6 +33,44 @@ class AdminUserListResponse(BaseModel):
     items: List[UserResponse]
 
 
+class AdminUserDetailResponse(BaseModel):
+    id: int
+    username: str
+    email: EmailStr
+    first_name: str
+    last_name: str
+    full_name: str
+    phone: str
+    role: str
+    blood_group: str
+    is_verified: bool
+    is_active: bool
+    is_available: bool
+    present_address: str
+    permanent_address: str
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
+
+    has_donor_profile: bool
+    donor_profile_id: Optional[int] = None
+    mobile_number: Optional[str] = None
+    education_institution: Optional[str] = None
+    nid_masked: Optional[str] = None
+    nid_number: Optional[str] = None
+    date_of_birth: Optional[date] = None
+    weight_kg: Optional[float] = None
+    medical_notes: Optional[str] = None
+    donor_present_address: Optional[str] = None
+    donor_permanent_address: Optional[str] = None
+    last_donation_date: Optional[date] = None
+    next_eligible_date: Optional[date] = None
+    can_donate_now: bool = True
+    days_remaining: int = 0
+    total_donations: int = 0
+    blood_requests_count: int = 0
+    latest_application_status: Optional[str] = None
+
+
 class AdminDonorProfileItem(BaseModel):
     id: int
     user_id: int

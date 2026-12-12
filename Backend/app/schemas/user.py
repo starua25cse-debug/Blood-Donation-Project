@@ -163,3 +163,20 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     token: str = Field(..., min_length=16, max_length=256)
     new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class EmailChangeRequestPayload(BaseModel):
+    new_email: EmailStr
+    current_password: str = Field(..., min_length=1, max_length=128)
+
+
+class EmailChangeRequestResponse(BaseModel):
+    message: str
+    pending_email: EmailStr
+    expires_in_minutes: int
+    dev_otp: Optional[str] = None
+
+
+class EmailChangeConfirmPayload(BaseModel):
+    new_email: EmailStr
+    otp: str = Field(..., pattern=r"^\d{6}$")

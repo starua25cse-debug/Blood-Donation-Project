@@ -1,5 +1,5 @@
 from datetime import date, datetime, timezone
-from sqlalchemy import Boolean, Column, Date, DateTime, Integer, String
+from sqlalchemy import Boolean, Column, Date, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import relationship
 from app.core.database import Base
 
@@ -35,3 +35,24 @@ class User(Base):
 
     blood_requests = relationship("BloodRequest", back_populates="requester", cascade="all, delete-orphan")
     donation_records = relationship("DonationRecord", back_populates="donor", cascade="all, delete-orphan")
+
+
+class EmailChangeOTP(Base):
+    __tablename__ = "email_change_otps"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    new_email = Column(String(180), index=True, nullable=False)
+    otp_hash = Column(String(128), nullable=False)
+    attempts = Column(Integer, default=0, nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    created_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )

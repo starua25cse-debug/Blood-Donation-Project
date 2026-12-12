@@ -2,7 +2,7 @@ from datetime import date
 import html
 import logging
 from typing import List, Literal, Optional
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, Path, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Path, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.v1.deps import normalize_blood_group_query, require_admin
@@ -11,12 +11,14 @@ from app.core.donor_database import get_donor_db
 from app.core.receiver_database import get_receiver_db
 from app.core.time_utils import dhaka_today
 from app.models.donor_profile import DonorApplication, DonorNotification, DonorProfile
+from app.models.receiver_profile import ReceiverBloodRequest
 from app.models.user import User
 from app.schemas.admin import (
     AdminBloodRequestListResponse,
     AdminDonationRecordListResponse,
     AdminDonorListResponse,
     AdminRecordResponse,
+    AdminUserDetailResponse,
     AdminUserListResponse,
     AuditLogListResponse,
     ExpireRequestsResponse,
@@ -28,6 +30,7 @@ from app.schemas.user import UserAdminUpdate, UserResponse
 from app.services.admin_service import AdminService
 from app.services.audit_service import AuditService
 from app.services.blood_request_service import BloodRequestService
+from app.services.donation_record_service import DonationRecordService
 from app.services.donor_service import DonorService
 from app.services.notification_service import NotificationService
 
@@ -146,6 +149,125 @@ def admin_update_user(
         actor=current_admin,
     )
     return updated_user
+
+
+@router.get(
+    "/users/{user_id}/details",
+    response_model=AdminUserDetailResponse,
+    status_code=status.HTTP_200_OK,
+)
+def get_admin_user_details(
+    user_id: int = Path(..., ge=1, le=9223372036854775807),
+    db: Session = Depends(get_db),
+    donor_db: Session = Depends(get_donor_db),
+    receiver_db: Session = Depends(get_receiver_db),
+    _current_admin: User = Depends(require_admin),
+):
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found.",
+        )
+
+    donor_profile = (
+        donor_db.query(DonorProfile)
+        .filter(DonorProfile.user_id == user.id)
+        .first()
+    )
+    latest_app = (
+        donor_db.query(DonorApplication)
+        .filter(DonorApplication.user_id == user.id)
+        .order_by(DonorApplication.created_at.desc(), DonorApplication.id.desc())
+        .first()
+    )
+    blood_requests_count = (
+        receiver_db.query(ReceiverBloodRequest)
+        .filter(ReceiverBloodRequest.requester_id == user.id)
+        .count()
+    )
+
+    effective_last_donation = (
+        donor_profile.last_donation_date
+        if donor_profile and donor_profile.last_donation_date is not None
+        else user.last_donation_date
+    )
+    cooldown = DonationRecordService.get_next_donation_info(effective_last_donation)
+
+    nid_raw = (
+        donor_profile.nid_number
+        if donor_profile and donor_profile.nid_number
+        else (latest_app.nid_number if latest_app else None)
+    )
+    if not nid_raw:
+        nid_masked = None
+    elif len(nid_raw) <= 4:
+        nid_masked = "****"
+    else:
+        nid_masked = "*" * (len(nid_raw) - 4) + nid_raw[-4:]
+
+    return AdminUserDetailResponse(
+        id=user.id,
+        username=user.username,
+        email=user.email,
+        first_name=user.first_name,
+        last_name=user.last_name,
+        full_name=f"{user.first_name} {user.last_name}".strip(),
+        phone=user.phone,
+        role=user.role,
+        blood_group=donor_profile.blood_group if donor_profile else user.blood_group,
+        is_verified=user.is_verified,
+        is_active=user.is_active,
+        is_available=donor_profile.is_available if donor_profile else user.is_available,
+        present_address=user.present_address,
+        permanent_address=user.permanent_address,
+        created_at=user.created_at,
+        updated_at=user.updated_at,
+        has_donor_profile=donor_profile is not None,
+        donor_profile_id=donor_profile.id if donor_profile else None,
+        mobile_number=(
+            donor_profile.mobile_number or donor_profile.phone_number
+            if donor_profile
+            else (
+                latest_app.mobile_number or latest_app.phone_number
+                if latest_app
+                else None
+            )
+        ),
+        education_institution=(
+            donor_profile.education_institution
+            if donor_profile
+            else (latest_app.education_institution if latest_app else None)
+        ),
+        nid_masked=nid_masked,
+        nid_number=nid_raw,
+        date_of_birth=(
+            donor_profile.date_of_birth
+            if donor_profile
+            else (latest_app.date_of_birth if latest_app else None)
+        ),
+        weight_kg=(
+            donor_profile.weight_kg
+            if donor_profile
+            else (latest_app.weight_kg if latest_app else None)
+        ),
+        medical_notes=(
+            donor_profile.medical_notes
+            if donor_profile
+            else (latest_app.medical_notes if latest_app else None)
+        ),
+        donor_present_address=donor_profile.present_address if donor_profile else None,
+        donor_permanent_address=(
+            donor_profile.permanent_address if donor_profile else None
+        ),
+        last_donation_date=effective_last_donation,
+        next_eligible_date=cooldown["next_eligible_date"],
+        can_donate_now=bool(cooldown["can_donate_now"]),
+        days_remaining=int(cooldown["days_remaining"]),
+        total_donations=donor_profile.total_donations if donor_profile else 0,
+        blood_requests_count=blood_requests_count,
+        latest_application_status=latest_app.status if latest_app else None,
+    )
 
 
 @router.get(

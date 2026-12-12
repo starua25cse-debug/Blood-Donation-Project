@@ -4,10 +4,23 @@ import { Controller, useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import toast from "react-hot-toast";
-import { Info, Save, Settings } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Info,
+  KeyRound,
+  Mail,
+  Save,
+  Settings,
+  ShieldCheck,
+} from "lucide-react";
 import { apiClient, getApiErrorMessage } from "../../api/client";
 import { useAuth } from "../../context/useAuth";
-import { BLOOD_GROUPS, type UserProfileUpdate } from "../../types/api";
+import {
+  BLOOD_GROUPS,
+  type EmailChangeRequestResponse,
+  type UserProfileUpdate,
+} from "../../types/api";
 import {
   SelectDropdown,
   type SelectOption,
@@ -35,6 +48,92 @@ export const ProfileSettingsPage: React.FC = () => {
   const queryClient = useQueryClient();
   const [saving, setSaving] = useState(false);
   const inCooldown = Boolean(user && !user.can_donate_now);
+
+  // 2-step OTP Email Update state
+  const [emailFlowOpen, setEmailFlowOpen] = useState(false);
+  const [emailStep, setEmailStep] = useState<"request" | "confirm">("request");
+  const [newEmail, setNewEmail] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [pendingEmail, setPendingEmail] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [emailSuccess, setEmailSuccess] = useState<string | null>(null);
+
+  const resetEmailFlow = () => {
+    setEmailFlowOpen(false);
+    setEmailStep("request");
+    setNewEmail("");
+    setCurrentPassword("");
+    setPendingEmail("");
+    setOtpCode("");
+    setEmailError(null);
+  };
+
+  const handleRequestEmailOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEmailError(null);
+    setEmailSuccess(null);
+    const trimmedEmail = newEmail.trim();
+    if (!trimmedEmail || !trimmedEmail.includes("@")) {
+      setEmailError("Please enter a valid new email address.");
+      return;
+    }
+    if (!currentPassword) {
+      setEmailError("Please enter your current password to continue.");
+      return;
+    }
+
+    setEmailBusy(true);
+    try {
+      const { data } = await apiClient.post<EmailChangeRequestResponse>(
+        "/users/me/email-change/request",
+        {
+          new_email: trimmedEmail,
+          current_password: currentPassword,
+        },
+      );
+      setPendingEmail(data.pending_email);
+      setEmailStep("confirm");
+      setCurrentPassword("");
+      setOtpCode("");
+      toast.success("Verification code sent to your new email");
+    } catch (err) {
+      setEmailError(
+        getApiErrorMessage(err, "Could not initiate email verification"),
+      );
+    } finally {
+      setEmailBusy(false);
+    }
+  };
+
+  const handleConfirmEmailOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setEmailError(null);
+    const cleanedOtp = otpCode.trim();
+    if (!/^\d{6}$/.test(cleanedOtp)) {
+      setEmailError("Please enter the 6-digit numeric verification code.");
+      return;
+    }
+
+    setEmailBusy(true);
+    try {
+      await apiClient.post("/users/me/email-change/confirm", {
+        new_email: pendingEmail,
+        otp: cleanedOtp,
+      });
+      await refreshUser();
+      queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-list"] });
+      resetEmailFlow();
+      setEmailSuccess(`Email address updated to ${pendingEmail}`);
+      toast.success("Email address updated and verified");
+    } catch (err) {
+      setEmailError(getApiErrorMessage(err, "Invalid or expired OTP code"));
+    } finally {
+      setEmailBusy(false);
+    }
+  };
 
   const {
     control,
@@ -279,6 +378,228 @@ export const ProfileSettingsPage: React.FC = () => {
             </button>
           </div>
         </form>
+      </div>
+
+      {/* Email & Account Security Card */}
+      <div className="surface-card rounded-2xl p-6 space-y-5 shadow-[0_2px_12px_-4px_rgba(24,24,27,0.05)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-zinc-100">
+          <div className="flex items-center gap-3">
+            <span className="w-9 h-9 rounded-xl bg-red-50 text-red-600 border border-red-200/80 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-4 h-4" strokeWidth={1.75} />
+            </span>
+            <div>
+              <h2 className="text-base font-semibold text-zinc-900">
+                Email &amp; Account Security
+              </h2>
+              <p className="text-xs text-zinc-500">
+                Updating your email requires password confirmation and a 6-digit
+                OTP sent to the new address
+              </p>
+            </div>
+          </div>
+
+          {!emailFlowOpen && (
+            <button
+              type="button"
+              onClick={() => {
+                setEmailSuccess(null);
+                setEmailError(null);
+                setEmailStep("request");
+                setEmailFlowOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-600 hover:text-white hover:border-red-600 text-red-700 text-xs font-semibold transition-colors cursor-pointer"
+            >
+              <Mail className="w-3.5 h-3.5" />
+              Change Email
+            </button>
+          )}
+        </div>
+
+        <div className="rounded-xl border border-zinc-200/80 bg-stone-50/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">
+              Current Account Email
+            </p>
+            <p className="text-sm font-medium text-zinc-900 mt-0.5 break-all">
+              {user?.email}
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            Verified
+          </span>
+        </div>
+
+        {emailSuccess && !emailFlowOpen && (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800"
+          >
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{emailSuccess}</span>
+          </div>
+        )}
+
+        {emailFlowOpen && (
+          <div className="rounded-2xl border border-zinc-200 bg-white p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-md bg-red-50 text-red-700 border border-red-200/70">
+                  Step {emailStep === "request" ? "1 of 2" : "2 of 2"}
+                </span>
+                <span className="text-xs font-semibold text-zinc-900">
+                  {emailStep === "request"
+                    ? "Enter New Email & Current Password"
+                    : "Enter 6-Digit Verification Code"}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={emailBusy}
+                onClick={resetEmailFlow}
+                className="text-xs text-zinc-500 hover:text-zinc-800 disabled:opacity-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+
+            {emailError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{emailError}</span>
+              </div>
+            )}
+
+            {emailStep === "request" ? (
+              <form
+                onSubmit={handleRequestEmailOtp}
+                className="grid grid-cols-1 md:grid-cols-2 gap-4"
+              >
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="new-email-input"
+                    className="text-xs font-medium text-zinc-700"
+                  >
+                    New email address
+                  </label>
+                  <input
+                    id="new-email-input"
+                    type="email"
+                    required
+                    disabled={emailBusy}
+                    placeholder="name@example.com"
+                    className={inputClass(false)}
+                    value={newEmail}
+                    onChange={(e) => {
+                      setNewEmail(e.target.value);
+                      if (emailError) setEmailError(null);
+                    }}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="current-password-input"
+                    className="text-xs font-medium text-zinc-700"
+                  >
+                    Current password
+                  </label>
+                  <input
+                    id="current-password-input"
+                    type="password"
+                    required
+                    disabled={emailBusy}
+                    placeholder="Enter current password"
+                    className={inputClass(false)}
+                    value={currentPassword}
+                    onChange={(e) => {
+                      setCurrentPassword(e.target.value);
+                      if (emailError) setEmailError(null);
+                    }}
+                  />
+                </div>
+
+                <div className="md:col-span-2 flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="submit"
+                    disabled={emailBusy}
+                    className="btn h-9 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white border-0 gap-1.5 text-xs font-semibold cursor-pointer"
+                  >
+                    {emailBusy ? (
+                      <span className="loading loading-spinner loading-xs" />
+                    ) : (
+                      <Mail className="w-3.5 h-3.5" />
+                    )}
+                    Send Verification Code
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleConfirmEmailOtp} className="space-y-4">
+                <p className="text-xs text-zinc-600">
+                  We sent a 6-digit verification code to{" "}
+                  <strong className="text-zinc-900">{pendingEmail}</strong>. It
+                  expires in 10 minutes.
+                </p>
+
+                <div className="space-y-1.5 max-w-xs">
+                  <label
+                    htmlFor="email-otp-input"
+                    className="text-xs font-medium text-zinc-700"
+                  >
+                    6-Digit OTP Code
+                  </label>
+                  <input
+                    id="email-otp-input"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    required
+                    disabled={emailBusy}
+                    placeholder="000000"
+                    className={`${inputClass(false)} font-mono-num text-center text-base font-semibold tracking-[0.35em]`}
+                    value={otpCode}
+                    onChange={(e) => {
+                      setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6));
+                      if (emailError) setEmailError(null);
+                    }}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={emailBusy}
+                    onClick={() => {
+                      setEmailStep("request");
+                      setEmailError(null);
+                    }}
+                    className="h-9 px-3.5 rounded-xl border border-zinc-200 bg-white hover:bg-stone-50 text-xs font-medium text-zinc-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    Back
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={emailBusy || otpCode.length !== 6}
+                    className="btn h-9 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white border-0 gap-1.5 text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {emailBusy ? (
+                      <span className="loading loading-spinner loading-xs" />
+                    ) : (
+                      <KeyRound className="w-3.5 h-3.5" />
+                    )}
+                    Confirm Email Update
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

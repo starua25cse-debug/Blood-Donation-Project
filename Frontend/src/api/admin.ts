@@ -7,6 +7,7 @@ import type {
   AdminDonorListResponse,
   AdminDonorProfileItem,
   AdminRecordResponse,
+  AdminUserDetailResponse,
   AdminUserItem,
   AdminUserListResponse,
   AuditLogListResponse,
@@ -116,6 +117,15 @@ export async function updateAdminUser(
   const { data } = await apiClient.patch<AdminUserItem>(
     `/admin/users/${userId}`,
     payload,
+  );
+  return data;
+}
+
+export async function fetchAdminUserDetails(
+  userId: number,
+): Promise<AdminUserDetailResponse> {
+  const { data } = await apiClient.get<AdminUserDetailResponse>(
+    `/admin/users/${userId}/details`,
   );
   return data;
 }

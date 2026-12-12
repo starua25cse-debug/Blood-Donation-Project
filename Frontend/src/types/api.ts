@@ -371,6 +371,50 @@ export interface AdminUserListResponse {
   users: AdminUserItem[];
 }
 
+export interface AdminUserDetailResponse {
+  id: number;
+  username: string;
+  email: string;
+  first_name: string;
+  last_name: string;
+  full_name: string;
+  phone: string;
+  role: RoleType | string;
+  blood_group: BloodGroup;
+  is_verified: boolean;
+  is_active: boolean;
+  is_available: boolean;
+  present_address: string;
+  permanent_address: string;
+  created_at: string;
+  updated_at: string;
+  has_donor_profile: boolean;
+  donor_profile_id: number | null;
+  mobile_number: string | null;
+  education_institution: string | null;
+  nid_masked: string | null;
+  nid_number: string | null;
+  date_of_birth: string | null;
+  weight_kg: number | null;
+  medical_notes: string | null;
+  donor_present_address: string | null;
+  donor_permanent_address: string | null;
+  last_donation_date: string | null;
+  next_eligible_date: string | null;
+  can_donate_now: boolean;
+  days_remaining: number;
+  total_donations: number;
+  blood_requests_count: number;
+  latest_application_status: string | null;
+}
+
+export interface EmailChangeRequestResponse {
+  message: string;
+  pending_email: string;
+  expires_in_minutes: number;
+  dev_otp?: string | null;
+}
+
 export interface UserAdminUpdate {
   role?: RoleType;
   is_active?: boolean;
